@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 use serde_json::json;
+use tauri::Emitter;
 
 // Embedded vanilla databases
 const VANILLA_STD: &str = include_str!("../../data/colors.json");
@@ -617,6 +618,10 @@ fn reset_all_data() -> Result<(), String> {
 fn main() {
     let _ = ensure_db_files_exist();
     tauri::Builder::default()
+        .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
             load_config,
             save_config,
@@ -635,10 +640,10 @@ fn main() {
             open_new_window,
             reset_all_data
         ])
-        .on_window_event(|event| match event.event() {
+        .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                let _ = event.window().emit("close-requested", ());
+                let _ = window.emit("close-requested", ());
             }
             _ => {}
         })

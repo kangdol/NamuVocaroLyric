@@ -1,16 +1,32 @@
 /**
  * src/platform.js
  * Unified Platform Abstraction Layer & Virtual Web Storage Engine
- * NamuVocaroLyric v1.6.0
+ * NamuVocaroLyric v1.6.1
  */
 
 (function() {
     'use strict';
 
+    function getTauriInvoke() {
+        if (typeof window === 'undefined' || !window.__TAURI__) return null;
+        if (window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
+            return window.__TAURI__.core.invoke;
+        }
+        if (typeof window.__TAURI__.invoke === 'function') {
+            return window.__TAURI__.invoke;
+        }
+        return null;
+    }
+
     const Platform = {
         // 1. Environment Queries
-        isTauri: () => typeof window !== 'undefined' && Boolean(window.__TAURI__),
+        isTauri: () => typeof window !== 'undefined' && Boolean(window.__TAURI__ || window.__TAURI_INTERNALS__),
         isWeb: () => !Platform.isTauri(),
+        invoke(cmd, args) {
+            const fn = getTauriInvoke();
+            if (fn) return fn(cmd, args);
+            return Promise.reject(new Error('Tauri invoke is unavailable'));
+        },
 
         // 2. Storage & Preferences (Generic File / Text API)
         storage: {
@@ -271,8 +287,9 @@
 
             async resetAllData() {
                 if (Platform.isTauri()) {
-                    if (window.__TAURI__ && window.__TAURI__.invoke) {
-                        return await window.__TAURI__.invoke('reset_all_data');
+                    const invoke = getTauriInvoke();
+                    if (invoke) {
+                        return await invoke('reset_all_data');
                     }
                 } else {
                     try {
@@ -379,18 +396,25 @@
         // 4. Window & Navigation Adapters
         openNewWindow() {
             if (Platform.isTauri()) {
-                window.__TAURI__.invoke('open_new_window');
+                const invoke = getTauriInvoke();
+                if (invoke) invoke('open_new_window');
             } else {
                 window.open(window.location.origin + window.location.pathname, '_blank');
             }
         },
 
         openExternalUrl(url) {
-            if (Platform.isTauri() && window.__TAURI__.shell) {
-                window.__TAURI__.shell.open(url);
-            } else {
-                window.open(url, '_blank', 'noopener,noreferrer');
+            if (Platform.isTauri() && window.__TAURI__) {
+                if (window.__TAURI__.opener && typeof window.__TAURI__.opener.openUrl === 'function') {
+                    window.__TAURI__.opener.openUrl(url);
+                    return;
+                }
+                if (window.__TAURI__.shell && typeof window.__TAURI__.shell.open === 'function') {
+                    window.__TAURI__.shell.open(url);
+                    return;
+                }
             }
+            window.open(url, '_blank', 'noopener,noreferrer');
         },
 
         initUpdateChecker(checkerFn) {

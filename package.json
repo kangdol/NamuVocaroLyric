@@ -1,6 +1,6 @@
 {
   "name": "namuvocarolyric",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "NamuVocaroLyric Editor",
   "main": "src/index.js",
   "scripts": {
@@ -8,6 +8,6 @@
     "web": "node scripts/dev_web.js"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^1.5.14"
+    "@tauri-apps/cli": "^2.13.1"
   }
 }

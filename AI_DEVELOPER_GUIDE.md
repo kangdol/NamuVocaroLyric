@@ -1,7 +1,7 @@
 # SYSTEM PROMPT & ARCHITECTURAL SPECIFICATION FOR AI ASSISTANTS
 
 > **PROJECT**: NamuVocaroLyric (나무보카로가사)  
-> **CURRENT VERSION**: 1.6.0  
+> **CURRENT VERSION**: 1.6.1  
 > **TARGET AUDIENCE**: AI Coding Agents, LLM Subagents, and Automation Models resuming or extending this repository.  
 > **PRIMARY REPO PATH**: `C:\Users\kangd\Documents\antigravity\wonderful-pasteur`  
 > **OPERATING SYSTEM**: Windows 10/11 (PowerShell environment)
@@ -21,7 +21,7 @@ NamuVocaroLyric is a specialized desktop & upcoming web IDE designed specificall
 
 ---
 
-## 2. REPOSITORY & RUNTIME ARCHITECTURE (v1.6.0)
+## 2. REPOSITORY & RUNTIME ARCHITECTURE (v1.6.1)
 
 ```
 wonderful-pasteur/
@@ -32,11 +32,13 @@ wonderful-pasteur/
 │   ├── namumark.js               # Custom NamuMark parser & preview compiler
 │   └── colors_data.js            # Character color mappings & metadata bundle
 │
-├── src-tauri/                    # DESKTOP RUNTIME (RUST / TAURI v1)
-│   ├── Cargo.toml                # Rust manifest (Package: namu_vocaro_lyric v1.6.0)
-│   ├── tauri.conf.json           # Tauri config (App ID, windows, security allowlist)
+├── src-tauri/                    # DESKTOP RUNTIME (RUST / TAURI v2)
+│   ├── Cargo.toml                # Rust manifest (Package: namu_vocaro_lyric v1.6.1, plugins: http/opener/dialog/fs)
+│   ├── tauri.conf.json           # Tauri v2 config (App ID, mainBinaryName, withGlobalTauri under app)
+│   ├── capabilities/
+│   │   └── default.json          # Tauri v2 capability-based ACL permissions & HTTP scopes
 │   └── src/
-│       └── main.rs               # IPC command handlers, DB initialization, process spawner
+│       └── main.rs               # IPC command handlers, plugin registration, process spawner
 │
 ├── data/                         # APPLICATION DATA STORES
 │   ├── colors.json               # Standard Vocaloid character colors
@@ -47,7 +49,7 @@ wonderful-pasteur/
 │
 ├── 배포 폴더/                    # LOCAL RELEASE & DISTRIBUTION MIRROR
 │   ├── NamuVocaroLyric.exe       # Shipped release binary
-│   ├── namuvocarolyric_1.6.0_installer.exe # Standalone NSIS installer
+│   ├── namuvocarolyric_1.6.1_installer.exe # Standalone NSIS installer
 │   └── data/patchnotes.json      # Mirror of patchnotes DB
 │
 └── updater/                      # ISOLATED LEGACY UPDATER (DO NOT TOUCH)
@@ -86,12 +88,12 @@ When developing in this codebase, any AI agent **MUST adhere to the following st
   - Confirm / Recovery Dialogs: `z-index: 6500` - `7000`
   - Toast Container (`.toast-container`): `z-index: 10000`
 - **First-Run Trigger**:
-  On startup, compare `localStorage.getItem('last_seen_patchnotes_version')` against `CURRENT_VERSION ("1.6.0")`. If mismatched, automatically pop open the patch notes modal at `z-index: 6000` above the startup setup dialog.
+  On startup, compare `localStorage.getItem('last_seen_patchnotes_version')` against `CURRENT_VERSION ("1.6.1")`. If mismatched, automatically pop open the patch notes modal at `z-index: 6000` above the startup setup dialog.
 
 ### Rule 4: GitHub Releases-based Update Checker (`checkForUpdates`)
 - **API Target**: `https://api.github.com/repos/kangdol/NamuVocaroLyric/releases/latest`
 - **Fallback Web Target**: `https://github.com/kangdol/NamuVocaroLyric/releases`
-- **HTTP Allowlist**: `src-tauri/tauri.conf.json` includes `"https://api.github.com/**"` and `"https://github.com/**"` in `tauri.allowlist.http.scope`.
+- **HTTP Capabilities Scope**: `src-tauri/capabilities/default.json` grants `http:default` with allowed URLs `"https://api.github.com/**"`, `"https://github.com/**"`, `"https://namu.wiki/**"`, and `"https://gall.dcinside.com/**"`. External links open via `tauri-plugin-opener` (`window.__TAURI__.opener.openUrl`) and IPC invokes use `window.__TAURI__.core.invoke`.
 - **Query & Fallback Strategy**:
   1. Requests `releases/latest` JSON via GitHub REST API, extracts `tag_name` (stripping leading `v`), and resolves `.exe` installer asset URL or `html_url`.
   2. If the API fails (e.g. rate limit or network issue), falls back to scraping `https://github.com/kangdol/NamuVocaroLyric/releases` HTML with `/releases\/tag\/(?:v)?(\d+\.\d+\.\d+(?:\.\d+)?)/i`.
@@ -173,8 +175,8 @@ npm run tauri build
 
 ### 5.3 Output Artifact Locations
 - **Standalone Binary**: `src-tauri/target/release/NamuVocaroLyric.exe`
-- **NSIS Installer**: `src-tauri/target/release/bundle/nsis/NamuVocaroLyric_1.6.0_x64-setup.exe`
-- **MSI Installer**: `src-tauri/target/release/bundle/msi/NamuVocaroLyric_1.6.0_x64_en-US.msi`
+- **NSIS Installer**: `src-tauri/target/release/bundle/nsis/NamuVocaroLyric_1.6.1_x64-setup.exe`
+- **MSI Installer**: `src-tauri/target/release/bundle/msi/NamuVocaroLyric_1.6.1_x64_en-US.msi`
 
 ### 5.4 Mandatory Post-Build Synchronization
 Whenever a new release build is compiled, the resulting binaries and `patchnotes.json` must be mirrored to:
@@ -186,7 +188,7 @@ Whenever a new release build is compiled, the resulting binaries and `patchnotes
 taskkill /f /im NamuVocaroLyric.exe 2>$null
 Copy-Item "src-tauri\target\release\NamuVocaroLyric.exe" "C:\Users\kangd\Desktop\테스트 폴더\NamuVocaroLyric.exe" -Force
 Copy-Item "src-tauri\target\release\NamuVocaroLyric.exe" "배포 폴더\NamuVocaroLyric.exe" -Force
-Copy-Item "src-tauri\target\release\bundle\nsis\NamuVocaroLyric_1.6.0_x64-setup.exe" "배포 폴더\namuvocarolyric_1.6.0_installer.exe" -Force
+Copy-Item "src-tauri\target\release\bundle\nsis\NamuVocaroLyric_1.6.1_x64-setup.exe" "배포 폴더\namuvocarolyric_1.6.1_installer.exe" -Force
 Copy-Item "data\patchnotes.json" "C:\Users\kangd\Desktop\테스트 폴더\data\patchnotes.json" -Force
 Copy-Item "data\patchnotes.json" "배포 폴더\data\patchnotes.json" -Force
 ```

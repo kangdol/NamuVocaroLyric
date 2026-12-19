@@ -5,12 +5,24 @@
 // ==========================================================================
 // TAURI HYBRID IPC ADAPTER (Intercept global fetch to run Tauri commands)
 // ==========================================================================
+function getTauriInvoke() {
+    if (typeof window === 'undefined' || !window.__TAURI__) return null;
+    if (window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
+        return window.__TAURI__.core.invoke;
+    }
+    if (typeof window.__TAURI__.invoke === 'function') {
+        return window.__TAURI__.invoke;
+    }
+    return null;
+}
+
 (function() {
-    if (window.__TAURI__) {
+    if (window.__TAURI__ || window.__TAURI_INTERNALS__) {
         const originalFetch = window.fetch;
         window.fetch = async function(url, options = {}) {
             const urlStr = typeof url === 'string' ? url : (url.url || String(url));
-            const invoke = window.__TAURI__.invoke;
+            const invoke = getTauriInvoke();
+            if (!invoke) return originalFetch.apply(this, arguments);
             
             try {
                 // 1. Config loading / saving
@@ -1939,8 +1951,9 @@ function initSettings() {
                     }
                 } else {
                     // 데스크톱 버전: config 및 custom DB 삭제
-                    if (window.__TAURI__) {
-                        await window.__TAURI__.invoke('reset_all_data');
+                    const invoke = getTauriInvoke();
+                    if (invoke) {
+                        await invoke('reset_all_data');
                     } else {
                         await fetch('/api/reset-all', { method: 'POST' }).catch(() => {});
                     }
@@ -2158,7 +2171,7 @@ function initPatchnotes() {
 
     // First run after update / fresh install check
     async function checkFirstRunPatchnotes() {
-        const CURRENT_VERSION = "1.6.0";
+        const CURRENT_VERSION = "1.6.1";
         try {
             const lastSeenVersion = localStorage.getItem('last_seen_patchnotes_version');
             if (lastSeenVersion !== CURRENT_VERSION) {
@@ -2889,8 +2902,10 @@ function triggerRender(isUserEdit = false) {
         // 뒤로가기로 루프 도는 것을 세션 락으로 완벽 방어하며, 백스페이스 수정 중이 아닐 때만 즉각 워프 단행!
         if (!alreadyWarped && !isBackspaceActive) {
             sessionStorage.setItem('mikbbang_warped', 'true');
-            if (window.__TAURI__ && window.__TAURI__.shell) {
-                window.__TAURI__.shell.open("https://gall.dcinside.com/mini/board/lists/?id=mikbbang");
+            if (window.Platform && typeof Platform.openExternalUrl === 'function') {
+                Platform.openExternalUrl("https://gall.dcinside.com/mini/board/lists/?id=mikbbang");
+            } else if (window.__TAURI__ && window.__TAURI__.opener && window.__TAURI__.opener.openUrl) {
+                window.__TAURI__.opener.openUrl("https://gall.dcinside.com/mini/board/lists/?id=mikbbang");
             } else {
                 window.open("https://gall.dcinside.com/mini/board/lists/?id=mikbbang", "_blank");
             }
@@ -3902,8 +3917,8 @@ function initLyricsFileControls() {
         btnNew.addEventListener('click', async () => {
             if (window.Platform) {
                 Platform.openNewWindow();
-            } else if (window.__TAURI__) {
-                window.__TAURI__.invoke('open_new_window')
+            } else if (getTauriInvoke()) {
+                getTauriInvoke()('open_new_window')
                     .catch(err => {
                         console.error("Failed to open new window:", err);
                         showToast("새 창을 열지 못했습니다.", 'danger-bug');
@@ -4345,7 +4360,7 @@ function initCloseConfirmModal() {
     }
 
     // Tauri 백엔드로부터 가로채진 close-requested 이벤트 수신 리스너 등록
-    if (window.__TAURI__) {
+    if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
         window.__TAURI__.event.listen('close-requested', () => {
             const editorEl = document.getElementById('lyrics-editor');
             const editorVal = editorEl ? editorEl.value : '';
@@ -4445,7 +4460,7 @@ async function checkForUpdates() {
     }
 
     try {
-        const currentVersion = VERSION_OVERRIDE || (window.__TAURI__ ? await window.__TAURI__.app.getVersion() : "1.6.0");
+        const currentVersion = VERSION_OVERRIDE || (window.__TAURI__ && window.__TAURI__.app && window.__TAURI__.app.getVersion ? await window.__TAURI__.app.getVersion() : "1.6.1");
         console.log("Update check: App current version is", currentVersion);
         
         let latestVersion = null;
@@ -4456,16 +4471,15 @@ async function checkForUpdates() {
         try {
             const apiRes = await window.__TAURI__.http.fetch(apiUrl, {
                 method: 'GET',
-                responseType: 1, // ResponseType.JSON
                 headers: {
                     'User-Agent': 'NamuVocaroLyric-App',
                     'Accept': 'application/vnd.github.v3+json'
                 }
             });
 
-            if (apiRes && apiRes.ok && apiRes.data) {
-                const release = apiRes.data;
-                if (release.tag_name) {
+            if (apiRes && apiRes.ok) {
+                const release = typeof apiRes.json === 'function' ? await apiRes.json() : apiRes.data;
+                if (release && release.tag_name) {
                     latestVersion = String(release.tag_name).replace(/^[vV]/, '').trim();
                     const installer = Array.isArray(release.assets) && release.assets.find(a => a.name && a.name.endsWith('.exe'));
                     latestDownloadLink = (installer && installer.browser_download_url) ? installer.browser_download_url : (release.html_url || "https://github.com/kangdol/NamuVocaroLyric/releases/latest");
@@ -4480,17 +4494,16 @@ async function checkForUpdates() {
             const webUrl = "https://github.com/kangdol/NamuVocaroLyric/releases";
             const webRes = await window.__TAURI__.http.fetch(webUrl, {
                 method: 'GET',
-                responseType: 2, // ResponseType.Text
                 headers: {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
                     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
                 }
             });
 
-            if (webRes && webRes.data) {
-                const html = webRes.data;
+            if (webRes && webRes.ok) {
+                const html = typeof webRes.text === 'function' ? await webRes.text() : webRes.data;
                 const tagRegex = /releases\/tag\/(?:v)?(\d+\.\d+\.\d+(?:\.\d+)?)/i;
-                const match = html.match(tagRegex);
+                const match = typeof html === 'string' ? html.match(tagRegex) : null;
                 if (match) {
                     latestVersion = match[1];
                     latestDownloadLink = `https://github.com/kangdol/NamuVocaroLyric/releases/tag/v${latestVersion}`;
@@ -4518,8 +4531,9 @@ async function checkForUpdates() {
         }
     } catch (err) {
         console.error("Update check failed:", err);
-        if (window.__TAURI__) {
-            window.__TAURI__.invoke('log_error', {
+        const invoke = getTauriInvoke();
+        if (invoke) {
+            invoke('log_error', {
                 code: "UPDATE_CHECK_FAIL",
                 errorType: "Error",
                 message: err.message || String(err),
@@ -4551,8 +4565,10 @@ function showUpdateModal(downloadUrl, latestVersion) {
     btnDownload.onclick = () => {
         modal.classList.add('hidden');
         if (downloadUrl) {
-            if (window.__TAURI__ && window.__TAURI__.shell) {
-                window.__TAURI__.shell.open(downloadUrl);
+            if (window.Platform && typeof Platform.openExternalUrl === 'function') {
+                Platform.openExternalUrl(downloadUrl);
+            } else if (window.__TAURI__ && window.__TAURI__.opener && window.__TAURI__.opener.openUrl) {
+                window.__TAURI__.opener.openUrl(downloadUrl);
             } else {
                 window.open(downloadUrl, '_blank');
             }

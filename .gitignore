@@ -7,6 +7,7 @@ yarn-error.log*
 # Rust / Tauri build artifacts
 target/
 src-tauri/target/
+src-tauri/gen/schemas
 **/*.rs.bk
 
 # Executables & Installers (hosted on GitHub Releases, not git repo)
