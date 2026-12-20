@@ -48,8 +48,67 @@
         <main class="main-content">
             <!-- LEFT COLUMN: EDITOR PANE -->
             <section class="pane editor-pane">
-                <div class="pane-header">
-                    <h2>📝 가사 에디터<span id="current-song-title" class="current-song-title"></span></h2>
+                <div class="pane-header editor-pane-header">
+                    <div class="editor-header-left">
+                        <h2>📝 가사 에디터<span id="current-song-title" class="current-song-title"></span></h2>
+                        <div class="media-header-bar">
+                            <button type="button" id="btn-open-media-modal" class="btn-listen-song" title="유튜브 또는 니코동 원곡 링크 불러오기">
+                                원곡듣기
+                            </button>
+                            <div id="audio-mini-controls" class="audio-mini-controls hidden">
+                                <div class="audio-transport-group">
+                                    <button type="button" id="btn-audio-rewind" class="audio-circle-btn" title="뒤로감기" aria-label="뒤로감기">
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                            <polygon points="11 19 2 12 11 5 11 19"></polygon>
+                                            <polygon points="22 19 13 12 22 5 22 19"></polygon>
+                                        </svg>
+                                    </button>
+                                    <button type="button" id="btn-audio-toggle" class="audio-circle-btn" title="재생 / 일시정지" aria-label="재생 또는 일시정지">
+                                        <svg id="icon-audio-play" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                            <polygon points="7 5 19 12 7 19 7 5"></polygon>
+                                        </svg>
+                                        <svg id="icon-audio-pause" class="hidden" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                            <line x1="9" y1="5" x2="9" y2="19"></line>
+                                            <line x1="15" y1="5" x2="15" y2="19"></line>
+                                        </svg>
+                                    </button>
+                                    <button type="button" id="btn-audio-forward" class="audio-circle-btn" title="앞으로감기" aria-label="앞으로감기">
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                            <polygon points="13 19 22 12 13 5 13 19"></polygon>
+                                            <polygon points="2 19 11 12 2 5 2 19"></polygon>
+                                        </svg>
+                                    </button>
+                                </div>
+                                <div id="audio-volume-wrapper" class="audio-volume-wrapper">
+                                    <button type="button" id="btn-audio-volume" class="audio-circle-btn" title="볼륨 조절 (클릭 시 음소거)" aria-label="볼륨 조절">
+                                        <svg id="icon-volume-on" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                                            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                                        </svg>
+                                        <svg id="icon-volume-muted" class="hidden" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                            <line x1="23" y1="9" x2="17" y2="15"></line>
+                                            <line x1="17" y1="9" x2="23" y2="15"></line>
+                                        </svg>
+                                    </button>
+                                    <div id="audio-volume-popover" class="audio-volume-popover">
+                                        <div id="volume-slider-track" class="volume-slider-track">
+                                            <div id="volume-slider-fill" class="volume-slider-fill" style="height: 100%;"></div>
+                                            <div id="volume-slider-thumb" class="volume-slider-thumb" style="bottom: calc(100% - 6px);"></div>
+                                        </div>
+                                        <span id="volume-level-text" class="volume-level-text">100</span>
+                                    </div>
+                                </div>
+                                <button type="button" id="btn-audio-to-pip" class="audio-circle-btn audio-to-pip-btn" title="동영상으로 보기 (PIP)" aria-label="동영상으로 보기">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="2" y="4" width="20" height="16" rx="2.5" ry="2.5"></rect>
+                                        <rect x="11" y="10" width="8" height="6" rx="1"></rect>
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                     <div class="editor-options">
                         <label class="toggle-switch">
                             <input type="checkbox" id="opt-inherit-character" checked>
@@ -504,6 +563,71 @@
         </div>
     </div>
 
+    <!-- MODAL: ORIGINAL SONG PLAYER SETUP -->
+    <div id="media-setup-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-card-sm" style="width: 440px;">
+            <div class="modal-header">
+                <h3>🎵 원곡듣기 설정</h3>
+                <button type="button" id="btn-close-media-modal" class="btn-close">&times;</button>
+            </div>
+            <div class="modal-body" style="padding: 1.25rem 1.5rem;">
+                <div class="form-group" style="margin-bottom: 1rem;">
+                    <label for="media-url-input" style="display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-primary); margin-bottom: 0.45rem;">영상 링크</label>
+                    <input type="text" id="media-url-input" class="form-input" style="width: 100%; box-sizing: border-box;" placeholder="유튜브(YouTube) 또는 니코동(nicovideo.jp / sm...) 링크 입력">
+                    <div id="media-detect-badge" class="media-detect-badge">유튜브 또는 니코동 링크를 붙여넣어 주세요.</div>
+                </div>
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label style="display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-primary); margin-bottom: 0.45rem;">재생 옵션</label>
+                    <div class="media-mode-options">
+                        <label class="media-mode-card">
+                            <input type="radio" name="media-mode" value="audio" checked>
+                            <div class="media-mode-card-body">
+                                <span class="media-mode-title">🎧 음원만 듣기</span>
+                                <span class="media-mode-desc">상단 미니 버튼으로 곡만 재생</span>
+                            </div>
+                        </label>
+                        <label class="media-mode-card">
+                            <input type="radio" name="media-mode" value="pip">
+                            <div class="media-mode-card-body">
+                                <span class="media-mode-title">📺 PIP 동영상 보기</span>
+                                <span class="media-mode-desc">크기·위치 조절 가능한 영상 창 표시</span>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer media-modal-footer">
+                <button type="button" id="btn-media-stop" class="btn btn-danger btn-sm hidden">⏹️ 재생 종료</button>
+                <div class="media-modal-footer-right">
+                    <button type="button" id="btn-media-cancel" class="btn btn-secondary">취소</button>
+                    <button type="button" id="btn-media-apply" class="btn btn-primary">불러오기</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- FLOATING PIP VIDEO WINDOW (Draggable & 8-way Resizable) -->
+    <div id="pip-video-window" class="pip-video-window hidden" role="dialog" aria-label="원곡 동영상 PIP">
+        <div id="pip-drag-header" class="pip-header">
+            <span id="pip-provider-badge" class="pip-provider-badge">원곡 PIP</span>
+            <div class="pip-header-actions">
+                <button type="button" id="btn-pip-close" class="pip-close-btn" title="PIP 닫기 (음원 모드로 전환)">&times;</button>
+            </div>
+        </div>
+        <div class="pip-body">
+            <iframe id="pip-player-iframe" src="about:blank" allow="autoplay *; encrypted-media *; picture-in-picture *; fullscreen *" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+            <div class="pip-iframe-shield"></div>
+        </div>
+        <div class="pip-resize-handle" data-dir="n"></div>
+        <div class="pip-resize-handle" data-dir="s"></div>
+        <div class="pip-resize-handle" data-dir="e"></div>
+        <div class="pip-resize-handle" data-dir="w"></div>
+        <div class="pip-resize-handle" data-dir="nw"></div>
+        <div class="pip-resize-handle" data-dir="ne"></div>
+        <div class="pip-resize-handle" data-dir="sw"></div>
+        <div class="pip-resize-handle" data-dir="se"></div>
+    </div>
+
     <!-- FLOATING TOAST NOTIFICATION CONTAINER -->
     <div id="toast-container" class="toast-container"></div>
 
@@ -514,13 +638,13 @@
     </a>
 
     <!-- FLOATING SETTINGS BUTTON -->
-    <button id="btn-settings-floating" class="btn-settings-floating" title="프로그램 설정">⚙️</button>
+    <button id="btn-settings-floating" class="btn-settings-floating" title="설정">⚙️</button>
 
     <!-- MODAL: PROGRAM SETTINGS -->
     <div id="settings-modal" class="modal-backdrop hidden">
         <div class="modal-card modal-card-sm" style="width: 500px;">
             <div class="modal-header">
-                <h3><span id="settings-dev-trigger" style="cursor: pointer; user-select: none;">⚙️</span> 프로그램 설정</h3>
+                <h3><span id="settings-dev-trigger" style="cursor: pointer; user-select: none;">⚙️</span> 설정</h3>
                 <button id="btn-close-settings" class="btn-close">&times;</button>
             </div>
             <div class="modal-body">
@@ -574,6 +698,27 @@
                             <option value="maruburi">마루부리</option>
                             <option value="pretendardjp">Pretendard JP</option>
                         </select>
+                    </div>
+                </div>
+
+                <!-- Media Player Settings Section -->
+                <div class="settings-group">
+                    <h4 class="settings-group-title">원곡 플레이어 설정</h4>
+
+                    <div class="settings-item-row">
+                        <label for="settings-rewind-sec">뒤로감기 시간 (F9)</label>
+                        <div class="settings-number-unit">
+                            <input type="number" id="settings-rewind-sec" class="settings-number-input" min="1" max="300" step="1" value="5">
+                            <span class="unit-label">초</span>
+                        </div>
+                    </div>
+
+                    <div class="settings-item-row">
+                        <label for="settings-forward-sec">앞으로감기 시간 (F11)</label>
+                        <div class="settings-number-unit">
+                            <input type="number" id="settings-forward-sec" class="settings-number-input" min="1" max="300" step="1" value="5">
+                            <span class="unit-label">초</span>
+                        </div>
                     </div>
                 </div>
 
@@ -647,7 +792,7 @@
                     </p>
                     <div class="settings-footer-bottom" style="display: flex; justify-content: space-between; align-items: center; margin-top: 1rem; font-size: 10px; color: var(--text-muted); opacity: 0.7; font-weight: 500;">
                         <div class="settings-version">
-                            <span id="settings-version-link" style="cursor: pointer; text-decoration: underline;" title="패치노트 보기">버전 v1.6.1</span>
+                            <span id="settings-version-link" style="cursor: pointer; text-decoration: underline;" title="패치노트 보기">버전 v1.7.0</span>
                         </div>
                         <div class="settings-reset">
                             <span id="settings-reset-link" style="cursor: pointer; text-decoration: underline;" title="모든 설정 및 데이터 초기화">설정 초기화</span>
@@ -669,10 +814,10 @@
                 <!-- Latest / Current Version Section -->
                 <div class="patchnotes-section">
                     <div class="patchnotes-meta">
-                        <span id="current-patchnote-badge" class="patchnotes-badge">v1.6.1 (최신)</span>
+                        <span id="current-patchnote-badge" class="patchnotes-badge">v1.7.0 (최신)</span>
                         <span id="current-patchnote-date" class="patchnotes-date">2026-12-20</span>
                     </div>
-                    <h4 id="current-patchnote-title" class="patchnotes-version-title">v1.6.1 릴리즈</h4>
+                    <h4 id="current-patchnote-title" class="patchnotes-version-title">v1.7.0 릴리즈</h4>
                     <div id="current-patchnote-content" class="patchnotes-view">
                         <!-- Populated dynamically via NamuMark renderer -->
                     </div>
@@ -694,9 +839,9 @@
     </div>
 
     <!-- Script Injection -->
-    <script src="platform.js?v=1.6.1"></script>
-    <script src="colors_data.js?v=1.6.1"></script>
-    <script src="namumark.js?v=1.6.1"></script>
-    <script src="index.js?v=1.6.1"></script>
+    <script src="platform.js?v=1.7.0"></script>
+    <script src="colors_data.js?v=1.7.0"></script>
+    <script src="namumark.js?v=1.7.0"></script>
+    <script src="index.js?v=1.7.0"></script>
 </body>
 </html>

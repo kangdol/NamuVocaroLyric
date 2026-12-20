@@ -11,6 +11,81 @@ const VANILLA_STD: &str = include_str!("../../data/colors.json");
 const VANILLA_SEKAI: &str = include_str!("../../data/colors_sekai.json");
 const VANILLA_UNIT: &str = include_str!("../../data/colors_unit.json");
 const VANILLA_PATCHNOTES: &str = include_str!("../../data/patchnotes.json");
+const PLAYER_BRIDGE_HTML: &str = include_str!("../../src/player_bridge.html");
+static MEDIA_BRIDGE_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+
+fn handle_media_bridge_stream(mut stream: std::net::TcpStream) {
+    use std::io::{Read, Write};
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+
+    // Always read the incoming HTTP request headers until \r\n\r\n
+    // before replying and closing, preventing Windows Winsock TCP RST.
+    let mut req_buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                req_buf.extend_from_slice(&chunk[..n]);
+                if req_buf.windows(4).any(|w| w == b"\r\n\r\n") || req_buf.len() >= 16384 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
+    let body = PLAYER_BRIDGE_HTML.as_bytes();
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nReferrer-Policy: strict-origin-when-cross-origin\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
+
+fn ensure_media_bridge_server() -> Result<u16, String> {
+    if let Some(&port) = MEDIA_BRIDGE_PORT.get() {
+        return Ok(port);
+    }
+
+    let listener_v4 = std::net::TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("Failed to bind media bridge server: {}", e))?;
+    let port = listener_v4
+        .local_addr()
+        .map_err(|e| format!("Failed to read media bridge port: {}", e))?
+        .port();
+
+    std::thread::spawn(move || {
+        for stream in listener_v4.incoming() {
+            if let Ok(s) = stream {
+                std::thread::spawn(move || handle_media_bridge_stream(s));
+            }
+        }
+    });
+
+    // Best-effort IPv6 loopback listener on the same port in case WebView resolves localhost -> ::1
+    if let Ok(listener_v6) = std::net::TcpListener::bind(format!("[::1]:{}", port)) {
+        std::thread::spawn(move || {
+            for stream in listener_v6.incoming() {
+                if let Ok(s) = stream {
+                    std::thread::spawn(move || handle_media_bridge_stream(s));
+                }
+            }
+        });
+    }
+
+    let _ = MEDIA_BRIDGE_PORT.set(port);
+    Ok(*MEDIA_BRIDGE_PORT.get().unwrap_or(&port))
+}
+
+#[tauri::command]
+fn get_media_bridge_url() -> Result<String, String> {
+    let port = ensure_media_bridge_server()?;
+    Ok(format!("http://localhost:{}/player_bridge.html", port))
+}
 
 fn strip_bom(s: &str) -> &str {
     s.strip_prefix('\u{FEFF}').unwrap_or(s)
@@ -638,7 +713,8 @@ fn main() {
             force_exit,
             exit_app,
             open_new_window,
-            reset_all_data
+            reset_all_data,
+            get_media_bridge_url
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {

@@ -178,6 +178,17 @@ function getTauriInvoke() {
                     };
                 }
                 
+                // 4.5 Media Bridge URL (Tauri v2 loopback server for YouTube/Niconico)
+                if (urlStr === '/api/media-bridge-url') {
+                    const url = await invoke('get_media_bridge_url');
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({ url }),
+                        text: async () => JSON.stringify({ url })
+                    };
+                }
+
                 // 5. Logging
                 if (urlStr === '/api/log-text') {
                     const body = JSON.parse(options.body);
@@ -255,6 +266,9 @@ let IS_PREVIEW_LOGGER_ACTIVE = false;
 let IS_TEXT_LOGGER_ACTIVE = false;
 let IS_PURE_BLACK_ACTIVE = false;
 let IS_DEV_MODE_ACTIVE = false;
+let MEDIA_REWIND_SEC = 5;
+let MEDIA_FORWARD_SEC = 5;
+let MEDIA_VOLUME = 100;
 let isSyncingEditorScroll = false;
 let isSyncingPreviewScroll = false;
 let CURRENT_LYRICS_FILENAME = '';
@@ -436,6 +450,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 웹 한정 UI 초기화
     initWebUI();
 
+    // 원곡듣기 (YouTube / 니코동 음원·PIP) 초기화
+    initMediaPlayer();
+
     // 임시 저장 복구 검사 기동
     await checkAndRestoreAutosave();
 
@@ -458,6 +475,12 @@ async function loadConfigFromServer() {
             if (config.isTextLoggerActive !== undefined) IS_TEXT_LOGGER_ACTIVE = config.isTextLoggerActive;
             if (config.isDevModeActive !== undefined) IS_DEV_MODE_ACTIVE = config.isDevModeActive;
             if (config.versionOverride) VERSION_OVERRIDE = config.versionOverride;
+            if (config.rewindSeconds !== undefined) MEDIA_REWIND_SEC = Math.min(300, Math.max(1, parseInt(config.rewindSeconds, 10) || 5));
+            if (config.forwardSeconds !== undefined) MEDIA_FORWARD_SEC = Math.min(300, Math.max(1, parseInt(config.forwardSeconds, 10) || 5));
+            if (config.mediaVolume !== undefined) {
+                const v = parseInt(config.mediaVolume, 10);
+                if (!Number.isNaN(v)) MEDIA_VOLUME = Math.min(100, Math.max(0, v));
+            }
             applyDevModeUI();
         }
     } catch (err) {
@@ -474,7 +497,10 @@ async function saveConfigOnServer() {
             pureBlack: IS_PURE_BLACK_ACTIVE,
             isPreviewLoggerActive: IS_PREVIEW_LOGGER_ACTIVE,
             isTextLoggerActive: IS_TEXT_LOGGER_ACTIVE,
-            isDevModeActive: IS_DEV_MODE_ACTIVE
+            isDevModeActive: IS_DEV_MODE_ACTIVE,
+            rewindSeconds: MEDIA_REWIND_SEC,
+            forwardSeconds: MEDIA_FORWARD_SEC,
+            mediaVolume: MEDIA_VOLUME
         };
         await fetch('/api/save-config', {
             method: 'POST',
@@ -1774,6 +1800,12 @@ function initSettings() {
             
             const textLoggerCheckbox = document.getElementById('settings-text-logger');
             if (textLoggerCheckbox) textLoggerCheckbox.checked = IS_TEXT_LOGGER_ACTIVE;
+
+            const rewindInput = document.getElementById('settings-rewind-sec');
+            if (rewindInput) rewindInput.value = MEDIA_REWIND_SEC;
+
+            const forwardInput = document.getElementById('settings-forward-sec');
+            if (forwardInput) forwardInput.value = MEDIA_FORWARD_SEC;
             
             if (modalSettings) modalSettings.classList.remove('hidden');
         });
@@ -1865,6 +1897,26 @@ function initSettings() {
         fontSelect.addEventListener('change', (e) => {
             CURRENT_FONT = e.target.value;
             applyFont();
+            saveConfigOnServer();
+        });
+    }
+
+    // 8.5 원곡 플레이어 뒤로/앞으로 감기 시간 변경 이벤트
+    const rewindInput = document.getElementById('settings-rewind-sec');
+    if (rewindInput) {
+        rewindInput.addEventListener('change', (e) => {
+            const val = Math.min(300, Math.max(1, parseInt(e.target.value, 10) || 5));
+            MEDIA_REWIND_SEC = val;
+            e.target.value = val;
+            saveConfigOnServer();
+        });
+    }
+    const forwardInput = document.getElementById('settings-forward-sec');
+    if (forwardInput) {
+        forwardInput.addEventListener('change', (e) => {
+            const val = Math.min(300, Math.max(1, parseInt(e.target.value, 10) || 5));
+            MEDIA_FORWARD_SEC = val;
+            e.target.value = val;
             saveConfigOnServer();
         });
     }
@@ -2171,7 +2223,7 @@ function initPatchnotes() {
 
     // First run after update / fresh install check
     async function checkFirstRunPatchnotes() {
-        const CURRENT_VERSION = "1.6.1";
+        const CURRENT_VERSION = "1.7.0";
         try {
             const lastSeenVersion = localStorage.getItem('last_seen_patchnotes_version');
             if (lastSeenVersion !== CURRENT_VERSION) {
@@ -4279,8 +4331,10 @@ function updateSongTitleDisplay() {
     if (!titleSpan) return;
     if (CURRENT_LYRICS_FILENAME) {
         titleSpan.textContent = ` - ${CURRENT_LYRICS_FILENAME}`;
+        titleSpan.title = CURRENT_LYRICS_FILENAME;
     } else {
         titleSpan.textContent = '';
+        titleSpan.title = '';
     }
 }
 
@@ -4460,7 +4514,7 @@ async function checkForUpdates() {
     }
 
     try {
-        const currentVersion = VERSION_OVERRIDE || (window.__TAURI__ && window.__TAURI__.app && window.__TAURI__.app.getVersion ? await window.__TAURI__.app.getVersion() : "1.6.1");
+        const currentVersion = VERSION_OVERRIDE || (window.__TAURI__ && window.__TAURI__.app && window.__TAURI__.app.getVersion ? await window.__TAURI__.app.getVersion() : "1.7.0");
         console.log("Update check: App current version is", currentVersion);
         
         let latestVersion = null;
@@ -4584,6 +4638,582 @@ function showUpdateModal(downloadUrl, latestVersion) {
     btnCancel.onclick = () => {
         modal.classList.add('hidden');
     };
+}
+
+// ==========================================================================
+// ORIGINAL SONG PLAYER ("원곡듣기" — YouTube / Niconico Audio & PIP)
+// ==========================================================================
+function parseMediaStartSeconds(rawTime) {
+    if (!rawTime) return 0;
+    const s = String(rawTime).trim();
+    if (/^\d+$/.test(s)) return parseInt(s, 10);
+    const match = s.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/i);
+    if (!match) return 0;
+    const h = parseInt(match[1] || '0', 10);
+    const m = parseInt(match[2] || '0', 10);
+    const sec = parseInt(match[3] || '0', 10);
+    return h * 3600 + m * 60 + sec;
+}
+
+function parseMediaUrl(raw) {
+    const input = (raw || '').trim();
+    if (!input) return null;
+
+    // Bare Niconico ID (e.g. sm9, nm123, so456)
+    const bareNico = input.match(/^((?:sm|nm|so)\d+)$/i);
+    if (bareNico) {
+        return { provider: 'nicovideo', id: bareNico[1].toLowerCase(), start: 0, label: `니코동 (${bareNico[1].toLowerCase()})` };
+    }
+
+    let urlObj;
+    try {
+        urlObj = new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`);
+    } catch (_) {
+        return null;
+    }
+
+    const host = urlObj.hostname.toLowerCase().replace(/^www\./, '');
+    const pathParts = urlObj.pathname.split('/').filter(Boolean);
+
+    // YouTube
+    if (host === 'youtu.be') {
+        const id = pathParts[0] || '';
+        if (/^[A-Za-z0-9_-]{11}$/.test(id)) {
+            const start = parseMediaStartSeconds(urlObj.searchParams.get('t') || urlObj.searchParams.get('start'));
+            return { provider: 'youtube', id, start, label: `YouTube (${id})` };
+        }
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com' || host === 'youtube-nocookie.com') {
+        let id = '';
+        if (urlObj.pathname === '/watch') {
+            id = urlObj.searchParams.get('v') || '';
+        } else if (['shorts', 'embed', 'live', 'v'].includes(pathParts[0]) && pathParts[1]) {
+            id = pathParts[1];
+        }
+        if (/^[A-Za-z0-9_-]{11}$/.test(id)) {
+            const start = parseMediaStartSeconds(urlObj.searchParams.get('t') || urlObj.searchParams.get('start'));
+            return { provider: 'youtube', id, start, label: `YouTube (${id})` };
+        }
+    }
+
+    // Niconico Douga
+    if (host === 'nico.ms' && pathParts[0]) {
+        const nicoId = pathParts[0];
+        if (/^(?:sm|nm|so)?\d+$/i.test(nicoId)) {
+            return { provider: 'nicovideo', id: nicoId.toLowerCase(), start: 0, label: `니코동 (${nicoId.toLowerCase()})` };
+        }
+    }
+    if (host === 'nicovideo.jp' || host === 'sp.nicovideo.jp' || host === 'embed.nicovideo.jp') {
+        const watchIdx = pathParts.indexOf('watch');
+        const nicoId = watchIdx !== -1 ? (pathParts[watchIdx + 1] || '') : '';
+        if (/^(?:sm|nm|so)?\d+$/i.test(nicoId)) {
+            return { provider: 'nicovideo', id: nicoId.toLowerCase(), start: 0, label: `니코동 (${nicoId.toLowerCase()})` };
+        }
+    }
+
+    return null;
+}
+
+const MEDIA_STATE = {
+    active: false,
+    media: null,
+    mode: 'audio', // 'audio' | 'pip'
+    playing: false,
+    muted: false,
+    lastUnmutedVolume: 100,
+    bridgeBaseUrl: null,
+    pipRect: null // { left, top, width, height }
+};
+
+function initMediaPlayer() {
+    const btnOpen = document.getElementById('btn-open-media-modal');
+    const modal = document.getElementById('media-setup-modal');
+    const btnCloseModal = document.getElementById('btn-close-media-modal');
+    const btnCancel = document.getElementById('btn-media-cancel');
+    const btnApply = document.getElementById('btn-media-apply');
+    const btnStop = document.getElementById('btn-media-stop');
+    const urlInput = document.getElementById('media-url-input');
+    const detectBadge = document.getElementById('media-detect-badge');
+
+    const audioControls = document.getElementById('audio-mini-controls');
+    const btnRewind = document.getElementById('btn-audio-rewind');
+    const btnToggle = document.getElementById('btn-audio-toggle');
+    const btnForward = document.getElementById('btn-audio-forward');
+    const volumeWrapper = document.getElementById('audio-volume-wrapper');
+    const btnVolume = document.getElementById('btn-audio-volume');
+    const iconVolOn = document.getElementById('icon-volume-on');
+    const iconVolMuted = document.getElementById('icon-volume-muted');
+    const volumeTrack = document.getElementById('volume-slider-track');
+    const volumeFill = document.getElementById('volume-slider-fill');
+    const volumeThumb = document.getElementById('volume-slider-thumb');
+    const volumeLevelText = document.getElementById('volume-level-text');
+    const btnAudioToPip = document.getElementById('btn-audio-to-pip');
+    const iconPlay = document.getElementById('icon-audio-play');
+    const iconPause = document.getElementById('icon-audio-pause');
+
+    const pipWindow = document.getElementById('pip-video-window');
+    const pipHeader = document.getElementById('pip-drag-header');
+    const pipBadge = document.getElementById('pip-provider-badge');
+    const pipIframe = document.getElementById('pip-player-iframe');
+    const btnPipClose = document.getElementById('btn-pip-close');
+
+    if (!btnOpen || !modal || !pipWindow || !pipIframe) return;
+
+    MEDIA_STATE.lastUnmutedVolume = MEDIA_VOLUME > 0 ? MEDIA_VOLUME : 100;
+
+    function updatePlayPauseIcons() {
+        if (!iconPlay || !iconPause) return;
+        if (MEDIA_STATE.playing) {
+            iconPlay.classList.add('hidden');
+            iconPause.classList.remove('hidden');
+        } else {
+            iconPlay.classList.remove('hidden');
+            iconPause.classList.add('hidden');
+        }
+    }
+
+    function sendMediaCommand(action, extra = {}) {
+        if (!pipIframe.contentWindow) return;
+        try {
+            pipIframe.contentWindow.postMessage({ type: 'nvl-media-cmd', action, ...extra }, '*');
+        } catch (_) {}
+    }
+
+    function applyVolumeToUIAndPlayer(vol, persist = false) {
+        const clamped = Math.max(0, Math.min(100, Math.round(Number(vol))));
+        MEDIA_VOLUME = clamped;
+        MEDIA_STATE.muted = clamped === 0;
+        if (clamped > 0) MEDIA_STATE.lastUnmutedVolume = clamped;
+
+        if (volumeFill) volumeFill.style.height = `${clamped}%`;
+        if (volumeThumb) volumeThumb.style.bottom = `calc(${clamped}% - 6px)`;
+        if (volumeLevelText) volumeLevelText.textContent = String(clamped);
+        if (iconVolOn && iconVolMuted) {
+            iconVolOn.classList.toggle('hidden', clamped === 0);
+            iconVolMuted.classList.toggle('hidden', clamped > 0);
+        }
+
+        sendMediaCommand('setVolume', { volume: clamped });
+        if (persist) saveConfigOnServer();
+    }
+
+    // Initialize volume slider UI from loaded config
+    applyVolumeToUIAndPlayer(MEDIA_VOLUME, false);
+
+    function applyStoredPipRect() {
+        if (!MEDIA_STATE.pipRect) {
+            pipWindow.style.left = '';
+            pipWindow.style.top = '';
+            pipWindow.style.right = '';
+            pipWindow.style.bottom = '';
+            pipWindow.style.width = '';
+            pipWindow.style.height = '';
+            return;
+        }
+        const r = MEDIA_STATE.pipRect;
+        const maxLeft = Math.max(0, window.innerWidth - 120);
+        const maxTop = Math.max(0, window.innerHeight - 80);
+        const left = Math.min(Math.max(0, r.left), maxLeft);
+        const top = Math.min(Math.max(0, r.top), maxTop);
+        const width = Math.min(Math.max(240, r.width), Math.max(240, window.innerWidth - 20));
+        const height = Math.min(Math.max(160, r.height), Math.max(160, window.innerHeight - 20));
+        pipWindow.style.right = 'auto';
+        pipWindow.style.bottom = 'auto';
+        pipWindow.style.left = `${left}px`;
+        pipWindow.style.top = `${top}px`;
+        pipWindow.style.width = `${width}px`;
+        pipWindow.style.height = `${height}px`;
+    }
+
+    function applyMediaMode(mode) {
+        MEDIA_STATE.mode = mode;
+        if (!MEDIA_STATE.active) {
+            audioControls.classList.add('hidden');
+            pipWindow.classList.add('hidden');
+            pipWindow.classList.remove('audio-only-hidden');
+            btnOpen.classList.remove('has-media');
+            btnOpen.textContent = '원곡듣기';
+            btnOpen.title = '유튜브 또는 니코동 원곡 링크 불러오기';
+            if (btnAudioToPip) {
+                btnAudioToPip.classList.remove('is-pip-open');
+                btnAudioToPip.title = '동영상으로 보기 (PIP)';
+            }
+            return;
+        }
+
+        btnOpen.classList.add('has-media');
+        btnOpen.textContent = '곡 변경';
+        btnOpen.title = '원곡 링크 변경 또는 재생 종료';
+        // Keep audio mini controls visible in BOTH Audio-Only and PIP modes
+        audioControls.classList.remove('hidden');
+        pipWindow.classList.remove('hidden');
+
+        if (mode === 'audio') {
+            pipWindow.classList.add('audio-only-hidden');
+            pipWindow.style.left = '';
+            pipWindow.style.top = '';
+            pipWindow.style.right = '';
+            pipWindow.style.bottom = '';
+            pipWindow.style.width = '';
+            pipWindow.style.height = '';
+            if (btnAudioToPip) {
+                btnAudioToPip.classList.remove('is-pip-open');
+                btnAudioToPip.title = '동영상으로 보기 (PIP)';
+            }
+        } else {
+            pipWindow.classList.remove('audio-only-hidden');
+            applyStoredPipRect();
+            if (btnAudioToPip) {
+                btnAudioToPip.classList.add('is-pip-open');
+                btnAudioToPip.title = 'PIP 창 닫기 (음원 모드)';
+            }
+        }
+    }
+
+    function stopMediaPlayback() {
+        MEDIA_STATE.active = false;
+        MEDIA_STATE.media = null;
+        MEDIA_STATE.playing = false;
+        pipIframe.src = 'about:blank';
+        updatePlayPauseIcons();
+        applyMediaMode('audio');
+        if (btnStop) btnStop.classList.add('hidden');
+    }
+
+    function updateDetectBadge() {
+        if (!detectBadge || !urlInput) return;
+        const val = urlInput.value.trim();
+        detectBadge.classList.remove('is-youtube', 'is-nicovideo', 'is-error');
+        if (!val) {
+            detectBadge.textContent = '유튜브 또는 니코동 링크를 붙여넣어 주세요.';
+            return;
+        }
+        const parsed = parseMediaUrl(val);
+        if (parsed) {
+            detectBadge.classList.add(parsed.provider === 'youtube' ? 'is-youtube' : 'is-nicovideo');
+            detectBadge.textContent = `감지됨: ${parsed.label}`;
+        } else {
+            detectBadge.classList.add('is-error');
+            detectBadge.textContent = '지원되지 않는 링크 형식입니다. (YouTube / 니코동 URL 또는 sm ID)';
+        }
+    }
+
+    async function getBridgeBaseUrl() {
+        if (MEDIA_STATE.bridgeBaseUrl) return MEDIA_STATE.bridgeBaseUrl;
+        try {
+            const res = await fetch('/api/media-bridge-url');
+            if (res.ok) {
+                const data = await res.json();
+                if (data && data.url) {
+                    MEDIA_STATE.bridgeBaseUrl = data.url;
+                    return data.url;
+                }
+            }
+        } catch (err) {
+            console.warn('Failed to resolve media bridge URL:', err);
+        }
+        return 'player_bridge.html';
+    }
+
+    async function loadAndStartMedia(parsed, mode) {
+        const base = await getBridgeBaseUrl();
+        const qs = new URLSearchParams({
+            provider: parsed.provider,
+            id: parsed.id,
+            autoplay: '1',
+            volume: String(MEDIA_VOLUME)
+        });
+        if (parsed.start > 0) qs.set('start', String(parsed.start));
+        const bridgeUrl = `${base}?${qs.toString()}`;
+
+        const sameMedia = MEDIA_STATE.active && MEDIA_STATE.media &&
+            MEDIA_STATE.media.provider === parsed.provider &&
+            MEDIA_STATE.media.id === parsed.id &&
+            MEDIA_STATE.media.start === parsed.start;
+
+        MEDIA_STATE.active = true;
+        MEDIA_STATE.media = parsed;
+        if (pipBadge) pipBadge.textContent = parsed.provider === 'youtube' ? `▶ YouTube` : `▶ 니코동`;
+        if (btnStop) btnStop.classList.remove('hidden');
+
+        applyMediaMode(mode);
+
+        if (!sameMedia) {
+            MEDIA_STATE.playing = false;
+            updatePlayPauseIcons();
+            pipIframe.src = bridgeUrl;
+        }
+    }
+
+    function openMediaModal() {
+        const modeRadios = modal.querySelectorAll('input[name="media-mode"]');
+        modeRadios.forEach(r => { r.checked = (r.value === (MEDIA_STATE.active ? MEDIA_STATE.mode : 'audio')); });
+        if (btnStop) {
+            btnStop.classList.toggle('hidden', !MEDIA_STATE.active);
+        }
+        updateDetectBadge();
+        modal.classList.remove('hidden');
+        setTimeout(() => { if (urlInput) urlInput.focus(); }, 50);
+    }
+
+    function closeMediaModal() {
+        modal.classList.add('hidden');
+    }
+
+    function handleMediaHotkey(key) {
+        if (!MEDIA_STATE.active) return;
+        if (key === 'F9') {
+            sendMediaCommand('seekBy', { delta: -MEDIA_REWIND_SEC });
+        } else if (key === 'F10') {
+            sendMediaCommand('toggle');
+        } else if (key === 'F11') {
+            sendMediaCommand('seekBy', { delta: MEDIA_FORWARD_SEC });
+        }
+    }
+
+    btnOpen.addEventListener('click', openMediaModal);
+    if (btnCloseModal) btnCloseModal.addEventListener('click', closeMediaModal);
+    if (btnCancel) btnCancel.addEventListener('click', closeMediaModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeMediaModal(); });
+    if (urlInput) {
+        urlInput.addEventListener('input', updateDetectBadge);
+        urlInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                if (btnApply) btnApply.click();
+            }
+        });
+    }
+
+    if (btnApply) {
+        btnApply.addEventListener('click', async () => {
+            const parsed = parseMediaUrl(urlInput ? urlInput.value : '');
+            if (!parsed) {
+                showToast('유효한 유튜브 또는 니코동 링크를 입력해 주세요.', 'danger-user');
+                return;
+            }
+            const checkedRadio = modal.querySelector('input[name="media-mode"]:checked');
+            const mode = checkedRadio ? checkedRadio.value : 'audio';
+            closeMediaModal();
+            await loadAndStartMedia(parsed, mode);
+        });
+    }
+
+    if (btnStop) {
+        btnStop.addEventListener('click', () => {
+            stopMediaPlayback();
+            closeMediaModal();
+            showToast('원곡 재생을 종료했습니다.', 'info');
+        });
+    }
+
+    // Mini transport controls (active in both Audio-Only and PIP modes)
+    if (btnRewind) btnRewind.addEventListener('click', () => sendMediaCommand('seekBy', { delta: -MEDIA_REWIND_SEC }));
+    if (btnToggle) btnToggle.addEventListener('click', () => sendMediaCommand('toggle'));
+    if (btnForward) btnForward.addEventListener('click', () => sendMediaCommand('seekBy', { delta: MEDIA_FORWARD_SEC }));
+    if (btnAudioToPip) btnAudioToPip.addEventListener('click', () => applyMediaMode(MEDIA_STATE.mode === 'pip' ? 'audio' : 'pip'));
+
+    // Volume button (mute toggle) & vertical slider interactions
+    if (btnVolume) {
+        btnVolume.addEventListener('click', () => {
+            if (MEDIA_VOLUME > 0) {
+                applyVolumeToUIAndPlayer(0, true);
+            } else {
+                applyVolumeToUIAndPlayer(MEDIA_STATE.lastUnmutedVolume || 100, true);
+            }
+        });
+    }
+
+    if (volumeTrack && volumeWrapper) {
+        const updateFromPointer = (clientY, persist) => {
+            const rect = volumeTrack.getBoundingClientRect();
+            if (rect.height <= 0) return;
+            const ratio = 1 - ((clientY - rect.top) / rect.height);
+            const vol = Math.round(Math.max(0, Math.min(1, ratio)) * 100);
+            applyVolumeToUIAndPlayer(vol, persist);
+        };
+
+        volumeTrack.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            volumeWrapper.classList.add('is-dragging');
+            updateFromPointer(e.clientY, false);
+
+            const onMove = (ev) => updateFromPointer(ev.clientY, false);
+            const onUp = (ev) => {
+                volumeWrapper.classList.remove('is-dragging');
+                updateFromPointer(ev.clientY, true);
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+        });
+
+        let wheelSaveTimer = null;
+        volumeWrapper.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const delta = e.deltaY < 0 ? 5 : -5;
+            applyVolumeToUIAndPlayer(MEDIA_VOLUME + delta, false);
+            clearTimeout(wheelSaveTimer);
+            wheelSaveTimer = setTimeout(() => saveConfigOnServer(), 250);
+        }, { passive: false });
+    }
+
+    // PIP close button now switches back to Audio-Only mode (unified X button)
+    if (btnPipClose) btnPipClose.addEventListener('click', () => applyMediaMode('audio'));
+
+    // Global F9 / F10 / F11 hotkeys for media control (when media is loaded)
+    window.addEventListener('keydown', (e) => {
+        if (!MEDIA_STATE.active) return;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.key === 'F9' || e.key === 'F10' || e.key === 'F11') {
+            e.preventDefault();
+            e.stopPropagation();
+            handleMediaHotkey(e.key);
+        }
+    }, true);
+
+    // Bridge messages
+    window.addEventListener('message', (e) => {
+        const msg = e.data;
+        if (!msg || msg.type !== 'nvl-media-event') return;
+        if (msg.event === 'state') {
+            MEDIA_STATE.playing = Boolean(msg.playing);
+            updatePlayPauseIcons();
+        } else if (msg.event === 'hotkey') {
+            handleMediaHotkey(msg.key);
+        } else if (msg.event === 'error') {
+            MEDIA_STATE.playing = false;
+            updatePlayPauseIcons();
+            if (msg.provider === 'youtube' && (msg.code === 101 || msg.code === 150 || msg.code === 153)) {
+                showToast('업로더가 외부 재생을 제한했거나 임베드할 수 없는 유튜브 영상입니다.', 'danger-user');
+            } else {
+                showToast('영상을 불러오는 중 오류가 발생했습니다. 링크를 확인해 주세요.', 'danger-user');
+            }
+        }
+    });
+
+    // Free dragging for PIP header
+    if (pipHeader) {
+        pipHeader.addEventListener('pointerdown', (e) => {
+            if (e.target.closest('.pip-action-btn, .pip-close-btn')) return;
+            if (pipWindow.classList.contains('audio-only-hidden')) return;
+            e.preventDefault();
+            const rect = pipWindow.getBoundingClientRect();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const initLeft = rect.left;
+            const initTop = rect.top;
+            pipWindow.style.right = 'auto';
+            pipWindow.style.bottom = 'auto';
+            pipWindow.style.left = `${initLeft}px`;
+            pipWindow.style.top = `${initTop}px`;
+            pipWindow.style.width = `${rect.width}px`;
+            pipWindow.style.height = `${rect.height}px`;
+            pipWindow.classList.add('pip-interacting');
+
+            const onMove = (ev) => {
+                const dx = ev.clientX - startX;
+                const dy = ev.clientY - startY;
+                const nextLeft = Math.min(Math.max(0, initLeft + dx), Math.max(0, window.innerWidth - rect.width));
+                const nextTop = Math.min(Math.max(0, initTop + dy), Math.max(0, window.innerHeight - 36));
+                pipWindow.style.left = `${nextLeft}px`;
+                pipWindow.style.top = `${nextTop}px`;
+            };
+
+            const onUp = () => {
+                pipWindow.classList.remove('pip-interacting');
+                const finalRect = pipWindow.getBoundingClientRect();
+                MEDIA_STATE.pipRect = {
+                    left: Math.round(finalRect.left),
+                    top: Math.round(finalRect.top),
+                    width: Math.round(finalRect.width),
+                    height: Math.round(finalRect.height)
+                };
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+            };
+
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+        });
+    }
+
+    // 8-direction resizing for PIP window
+    const MIN_W = 240;
+    const MIN_H = 160;
+    pipWindow.querySelectorAll('.pip-resize-handle').forEach((handle) => {
+        handle.addEventListener('pointerdown', (e) => {
+            if (pipWindow.classList.contains('audio-only-hidden')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const dir = handle.getAttribute('data-dir') || 'se';
+            const rect = pipWindow.getBoundingClientRect();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            pipWindow.style.right = 'auto';
+            pipWindow.style.bottom = 'auto';
+            pipWindow.style.left = `${rect.left}px`;
+            pipWindow.style.top = `${rect.top}px`;
+            pipWindow.style.width = `${rect.width}px`;
+            pipWindow.style.height = `${rect.height}px`;
+            pipWindow.classList.add('pip-interacting');
+
+            const onMove = (ev) => {
+                const dx = ev.clientX - startX;
+                const dy = ev.clientY - startY;
+                let left = rect.left;
+                let top = rect.top;
+                let width = rect.width;
+                let height = rect.height;
+
+                if (dir.includes('e')) {
+                    width = Math.max(MIN_W, Math.min(rect.width + dx, window.innerWidth - rect.left));
+                }
+                if (dir.includes('s')) {
+                    height = Math.max(MIN_H, Math.min(rect.height + dy, window.innerHeight - rect.top));
+                }
+                if (dir.includes('w')) {
+                    const maxDx = rect.width - MIN_W;
+                    const clampedDx = Math.min(Math.max(dx, -rect.left), maxDx);
+                    left = rect.left + clampedDx;
+                    width = rect.width - clampedDx;
+                }
+                if (dir.includes('n')) {
+                    const maxDy = rect.height - MIN_H;
+                    const clampedDy = Math.min(Math.max(dy, -rect.top), maxDy);
+                    top = rect.top + clampedDy;
+                    height = rect.height - clampedDy;
+                }
+
+                pipWindow.style.left = `${left}px`;
+                pipWindow.style.top = `${top}px`;
+                pipWindow.style.width = `${width}px`;
+                pipWindow.style.height = `${height}px`;
+            };
+
+            const onUp = () => {
+                pipWindow.classList.remove('pip-interacting');
+                const finalRect = pipWindow.getBoundingClientRect();
+                MEDIA_STATE.pipRect = {
+                    left: Math.round(finalRect.left),
+                    top: Math.round(finalRect.top),
+                    width: Math.round(finalRect.width),
+                    height: Math.round(finalRect.height)
+                };
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+            };
+
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+        });
+    });
+
+    // Expose parseMediaUrl for verification/debugging
+    window.parseMediaUrl = parseMediaUrl;
+    window.MEDIA_STATE = MEDIA_STATE;
 }
 
 

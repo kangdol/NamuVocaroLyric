@@ -1,7 +1,7 @@
 # SYSTEM PROMPT & ARCHITECTURAL SPECIFICATION FOR AI ASSISTANTS
 
 > **PROJECT**: NamuVocaroLyric (나무보카로가사)  
-> **CURRENT VERSION**: 1.6.1  
+> **CURRENT VERSION**: 1.7.0  
 > **TARGET AUDIENCE**: AI Coding Agents, LLM Subagents, and Automation Models resuming or extending this repository.  
 > **PRIMARY REPO PATH**: `C:\Users\kangd\Documents\antigravity\wonderful-pasteur`  
 > **OPERATING SYSTEM**: Windows 10/11 (PowerShell environment)
@@ -21,7 +21,7 @@ NamuVocaroLyric is a specialized desktop & upcoming web IDE designed specificall
 
 ---
 
-## 2. REPOSITORY & RUNTIME ARCHITECTURE (v1.6.1)
+## 2. REPOSITORY & RUNTIME ARCHITECTURE (v1.7.0)
 
 ```
 wonderful-pasteur/
@@ -49,7 +49,7 @@ wonderful-pasteur/
 │
 ├── 배포 폴더/                    # LOCAL RELEASE & DISTRIBUTION MIRROR
 │   ├── NamuVocaroLyric.exe       # Shipped release binary
-│   ├── namuvocarolyric_1.6.1_installer.exe # Standalone NSIS installer
+│   ├── namuvocarolyric_1.7.0_installer.exe # Standalone NSIS installer
 │   └── data/patchnotes.json      # Mirror of patchnotes DB
 │
 └── updater/                      # ISOLATED LEGACY UPDATER (DO NOT TOUCH)
@@ -88,7 +88,7 @@ When developing in this codebase, any AI agent **MUST adhere to the following st
   - Confirm / Recovery Dialogs: `z-index: 6500` - `7000`
   - Toast Container (`.toast-container`): `z-index: 10000`
 - **First-Run Trigger**:
-  On startup, compare `localStorage.getItem('last_seen_patchnotes_version')` against `CURRENT_VERSION ("1.6.1")`. If mismatched, automatically pop open the patch notes modal at `z-index: 6000` above the startup setup dialog.
+  On startup, compare `localStorage.getItem('last_seen_patchnotes_version')` against `CURRENT_VERSION ("1.7.0")`. If mismatched, automatically pop open the patch notes modal at `z-index: 6000` above the startup setup dialog.
 
 ### Rule 4: GitHub Releases-based Update Checker (`checkForUpdates`)
 - **API Target**: `https://api.github.com/repos/kangdol/NamuVocaroLyric/releases/latest`
@@ -175,8 +175,8 @@ npm run tauri build
 
 ### 5.3 Output Artifact Locations
 - **Standalone Binary**: `src-tauri/target/release/NamuVocaroLyric.exe`
-- **NSIS Installer**: `src-tauri/target/release/bundle/nsis/NamuVocaroLyric_1.6.1_x64-setup.exe`
-- **MSI Installer**: `src-tauri/target/release/bundle/msi/NamuVocaroLyric_1.6.1_x64_en-US.msi`
+- **NSIS Installer**: `src-tauri/target/release/bundle/nsis/NamuVocaroLyric_1.7.0_x64-setup.exe`
+- **MSI Installer**: `src-tauri/target/release/bundle/msi/NamuVocaroLyric_1.7.0_x64_en-US.msi`
 
 ### 5.4 Mandatory Post-Build Synchronization
 Whenever a new release build is compiled, the resulting binaries and `patchnotes.json` must be mirrored to:
@@ -188,7 +188,7 @@ Whenever a new release build is compiled, the resulting binaries and `patchnotes
 taskkill /f /im NamuVocaroLyric.exe 2>$null
 Copy-Item "src-tauri\target\release\NamuVocaroLyric.exe" "C:\Users\kangd\Desktop\테스트 폴더\NamuVocaroLyric.exe" -Force
 Copy-Item "src-tauri\target\release\NamuVocaroLyric.exe" "배포 폴더\NamuVocaroLyric.exe" -Force
-Copy-Item "src-tauri\target\release\bundle\nsis\NamuVocaroLyric_1.6.1_x64-setup.exe" "배포 폴더\namuvocarolyric_1.6.1_installer.exe" -Force
+Copy-Item "src-tauri\target\release\bundle\nsis\NamuVocaroLyric_1.7.0_x64-setup.exe" "배포 폴더\namuvocarolyric_1.7.0_installer.exe" -Force
 Copy-Item "data\patchnotes.json" "C:\Users\kangd\Desktop\테스트 폴더\data\patchnotes.json" -Force
 Copy-Item "data\patchnotes.json" "배포 폴더\data\patchnotes.json" -Force
 ```

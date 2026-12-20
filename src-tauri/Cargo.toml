@@ -1,6 +1,6 @@
 [package]
 name = "namu_vocaro_lyric"
-version = "1.6.1"
+version = "1.7.0"
 description = "NamuVocaroLyric Editor"
 authors = ["kangd"]
 license = ""

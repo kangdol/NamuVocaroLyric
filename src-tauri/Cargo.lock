@@ -2098,7 +2098,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "namu_vocaro_lyric"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "chrono",
  "serde",

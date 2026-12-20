@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <title>NamuVocaroLyric Media Bridge</title>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #000;
+        }
+        iframe {
+            width: 100%;
+            height: 100%;
+            border: 0;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div id="mount" style="width:100%;height:100%;"></div>
+    <script>
+        (function () {
+            'use strict';
+
+            const params = new URLSearchParams(window.location.search);
+            const provider = (params.get('provider') || '').toLowerCase();
+            const videoId = params.get('id') || '';
+            const startSec = Math.max(0, parseInt(params.get('start') || '0', 10) || 0);
+            const autoplay = params.get('autoplay') !== '0';
+            const parsedVol = parseInt(params.get('volume') || '100', 10);
+            let currentVolume = Number.isNaN(parsedVol) ? 100 : Math.max(0, Math.min(100, parsedVol));
+
+            const mount = document.getElementById('mount');
+            const cmdQueue = [];
+            let isReady = false;
+
+            function emitToParent(payload) {
+                try {
+                    window.parent.postMessage({ type: 'nvl-media-event', ...payload }, '*');
+                } catch (_) {}
+            }
+
+            // Relay media shortcuts to parent when focus is inside bridge iframe
+            window.addEventListener('keydown', function (e) {
+                if (e.key === 'F9' || e.key === 'F10' || e.key === 'F11') {
+                    e.preventDefault();
+                    emitToParent({ event: 'hotkey', key: e.key });
+                }
+            }, true);
+
+            if (!videoId) {
+                emitToParent({ event: 'error', provider, code: 'MISSING_ID' });
+                return;
+            }
+
+            if (provider === 'youtube') {
+                const iframe = document.createElement('iframe');
+                iframe.id = 'yt-frame';
+                iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+                iframe.allow = 'autoplay *; encrypted-media *; picture-in-picture *; fullscreen *';
+                iframe.allowFullscreen = true;
+
+                const ytParams = new URLSearchParams({
+                    enablejsapi: '1',
+                    playsinline: '1',
+                    rel: '0',
+                    autoplay: autoplay ? '1' : '0',
+                    origin: window.location.origin
+                });
+                if (startSec > 0) ytParams.set('start', String(startSec));
+                iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${ytParams.toString()}`;
+                mount.appendChild(iframe);
+
+                let ytPlayer = null;
+
+                function applyYtVolume(vol) {
+                    currentVolume = Math.max(0, Math.min(100, Number(vol)));
+                    if (!ytPlayer) return;
+                    if (currentVolume <= 0) {
+                        if (ytPlayer.setVolume) ytPlayer.setVolume(0);
+                        if (ytPlayer.mute) ytPlayer.mute();
+                    } else {
+                        if (ytPlayer.isMuted && ytPlayer.isMuted() && ytPlayer.unMute) ytPlayer.unMute();
+                        if (ytPlayer.setVolume) ytPlayer.setVolume(currentVolume);
+                    }
+                }
+
+                function execYtCmd(msg) {
+                    if (!ytPlayer) return;
+                    const action = msg.action;
+                    if (action === 'play') {
+                        ytPlayer.playVideo();
+                    } else if (action === 'pause') {
+                        ytPlayer.pauseVideo();
+                    } else if (action === 'toggle') {
+                        const st = ytPlayer.getPlayerState();
+                        if (st === 1 || st === 3) {
+                            ytPlayer.pauseVideo();
+                        } else {
+                            ytPlayer.playVideo();
+                        }
+                    } else if (action === 'seekBy') {
+                        const delta = Number(msg.delta) || 0;
+                        const cur = Number(ytPlayer.getCurrentTime && ytPlayer.getCurrentTime()) || 0;
+                        ytPlayer.seekTo(Math.max(0, cur + delta), true);
+                    } else if (action === 'setVolume') {
+                        applyYtVolume(msg.volume);
+                    }
+                }
+
+                function flushYtQueue() {
+                    while (cmdQueue.length > 0) {
+                        execYtCmd(cmdQueue.shift());
+                    }
+                }
+
+                window.onYouTubeIframeAPIReady = function () {
+                    ytPlayer = new YT.Player('yt-frame', {
+                        events: {
+                            onReady: function () {
+                                isReady = true;
+                                emitToParent({ event: 'ready', provider: 'youtube' });
+                                try { applyYtVolume(currentVolume); } catch (_) {}
+                                if (autoplay) {
+                                    try { ytPlayer.playVideo(); } catch (_) {}
+                                }
+                                flushYtQueue();
+                            },
+                            onStateChange: function (ev) {
+                                const playing = ev.data === 1 || ev.data === 3;
+                                emitToParent({ event: 'state', provider: 'youtube', playing, rawState: ev.data });
+                            },
+                            onError: function (ev) {
+                                emitToParent({ event: 'error', provider: 'youtube', code: ev.data });
+                            }
+                        }
+                    });
+                };
+
+                window.addEventListener('message', function (e) {
+                    const msg = e.data;
+                    if (!msg || msg.type !== 'nvl-media-cmd') return;
+                    if (!isReady || !ytPlayer) {
+                        cmdQueue.push(msg);
+                    } else {
+                        execYtCmd(msg);
+                    }
+                });
+
+                const script = document.createElement('script');
+                script.src = 'https://www.youtube.com/iframe_api';
+                document.head.appendChild(script);
+            } else if (provider === 'nicovideo') {
+                const PLAYER_ID = 'nvlNico1';
+                const NICO_ORIGIN = 'https://embed.nicovideo.jp';
+
+                const iframe = document.createElement('iframe');
+                iframe.id = 'nico-frame';
+                iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+                iframe.allow = 'autoplay *; encrypted-media *; picture-in-picture *; fullscreen *';
+                iframe.allowFullscreen = true;
+                iframe.src = `${NICO_ORIGIN}/watch/${encodeURIComponent(videoId)}?jsapi=1&playerId=${PLAYER_ID}`;
+                mount.appendChild(iframe);
+
+                let nicoPlaying = false;
+                let nicoCurrentRaw = 0;
+                let nicoDurationRaw = 0;
+                let nicoUnitScale = null;
+                let lastSampleRaw = null;
+                let lastSampleWall = null;
+
+                function postNico(eventName, data) {
+                    if (!iframe.contentWindow) return;
+                    const payload = {
+                        sourceConnectorType: 1,
+                        playerId: PLAYER_ID,
+                        eventName: eventName
+                    };
+                    if (data !== undefined) payload.data = data;
+                    try {
+                        iframe.contentWindow.postMessage(payload, NICO_ORIGIN);
+                    } catch (_) {}
+                }
+
+                function applyNicoVolume(vol) {
+                    currentVolume = Math.max(0, Math.min(100, Number(vol)));
+                    const norm = currentVolume / 100;
+                    postNico('mute', { mute: currentVolume <= 0 });
+                    postNico('volumeChange', { volume: norm, volumeFactor: norm });
+                }
+
+                function execNicoCmd(msg) {
+                    const action = msg.action;
+                    if (action === 'play') {
+                        postNico('play');
+                    } else if (action === 'pause') {
+                        postNico('pause');
+                    } else if (action === 'toggle') {
+                        postNico(nicoPlaying ? 'pause' : 'play');
+                    } else if (action === 'seekBy') {
+                        const delta = Number(msg.delta) || 0;
+                        const scale = nicoUnitScale || (nicoDurationRaw >= 15000 ? 1000 : 1);
+                        let target = Math.max(0, nicoCurrentRaw + delta * scale);
+                        if (nicoDurationRaw > 0 && target > nicoDurationRaw) {
+                            target = nicoDurationRaw;
+                        }
+                        postNico('seek', { time: target });
+                    } else if (action === 'setVolume') {
+                        applyNicoVolume(msg.volume);
+                    }
+                }
+
+                function flushNicoQueue() {
+                    while (cmdQueue.length > 0) {
+                        execNicoCmd(cmdQueue.shift());
+                    }
+                }
+
+                window.addEventListener('message', function (e) {
+                    // Messages from Niconico player
+                    if (e.origin === NICO_ORIGIN && e.data && typeof e.data === 'object') {
+                        const evName = e.data.eventName;
+                        const data = e.data.data || {};
+                        if (evName === 'loadComplete') {
+                            isReady = true;
+                            emitToParent({ event: 'ready', provider: 'nicovideo' });
+                            if (startSec > 0) {
+                                const initScale = nicoDurationRaw >= 15000 ? 1000 : 1;
+                                postNico('seek', { time: startSec * initScale });
+                            }
+                            applyNicoVolume(currentVolume);
+                            if (autoplay) {
+                                postNico('play');
+                            }
+                            flushNicoQueue();
+                        } else if (evName === 'playerStatusChange') {
+                            nicoPlaying = data.playerStatus === 2;
+                            emitToParent({
+                                event: 'state',
+                                provider: 'nicovideo',
+                                playing: nicoPlaying,
+                                rawState: data.playerStatus
+                            });
+                        } else if (evName === 'playerMetadataChange') {
+                            const cur = Number(data.currentTime);
+                            const dur = Number(data.duration);
+                            if (Number.isFinite(dur) && dur > 0) {
+                                nicoDurationRaw = dur;
+                                if (nicoUnitScale === null && dur >= 15000) {
+                                    nicoUnitScale = 1000;
+                                }
+                            }
+                            if (Number.isFinite(cur)) {
+                                const now = performance.now();
+                                if (nicoPlaying && lastSampleRaw !== null && lastSampleWall !== null) {
+                                    const dWall = (now - lastSampleWall) / 1000;
+                                    const dRaw = cur - lastSampleRaw;
+                                    if (dWall >= 0.3 && dRaw > 0) {
+                                        nicoUnitScale = (dRaw / dWall) > 100 ? 1000 : 1;
+                                    }
+                                }
+                                lastSampleRaw = cur;
+                                lastSampleWall = now;
+                                nicoCurrentRaw = cur;
+                            }
+                        }
+                        return;
+                    }
+
+                    // Commands from parent editor
+                    const msg = e.data;
+                    if (!msg || msg.type !== 'nvl-media-cmd') return;
+                    if (!isReady) {
+                        cmdQueue.push(msg);
+                    } else {
+                        execNicoCmd(msg);
+                    }
+                });
+            } else {
+                emitToParent({ event: 'error', provider, code: 'UNSUPPORTED_PROVIDER' });
+            }
+        })();
+    </script>
+</body>
+</html>

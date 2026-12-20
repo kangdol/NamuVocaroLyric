@@ -1,7 +1,7 @@
 /**
  * src/platform.js
  * Unified Platform Abstraction Layer & Virtual Web Storage Engine
- * NamuVocaroLyric v1.6.1
+ * NamuVocaroLyric v1.7.0
  */
 
 (function() {
@@ -530,7 +530,10 @@
                     return mockResponse({ activeCharacters: ["하츠네 미쿠"], lyrics: "" });
                 }
 
-                // 5. Logging & Process Exits
+                // 5. Logging, Media Bridge & Process Exits
+                if (urlPath === 'api/media-bridge-url') {
+                    return mockResponse({ url: 'player_bridge.html' });
+                }
                 if (urlPath === 'api/log-text' || urlPath === 'api/log-error') {
                     return mockResponse({ status: 'logged' });
                 }
