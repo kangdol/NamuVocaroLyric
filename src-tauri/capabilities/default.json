@@ -18,7 +18,9 @@
         { "url": "https://api.github.com/**" },
         { "url": "https://github.com/**" },
         { "url": "https://namu.wiki/**" },
-        { "url": "https://gall.dcinside.com/**" }
+        { "url": "https://gall.dcinside.com/**" },
+        { "url": "https://www.youtube.com/oembed*" },
+        { "url": "https://ext.nicovideo.jp/api/getthumbinfo/**" }
       ]
     }
   ]

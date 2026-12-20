@@ -77,6 +77,19 @@
                 mount.appendChild(iframe);
 
                 let ytPlayer = null;
+                let lastYtTitle = '';
+
+                function emitYtTitle() {
+                    if (!ytPlayer || typeof ytPlayer.getVideoData !== 'function') return;
+                    try {
+                        const vd = ytPlayer.getVideoData();
+                        const title = vd && typeof vd.title === 'string' ? vd.title.trim() : '';
+                        if (title && title !== lastYtTitle) {
+                            lastYtTitle = title;
+                            emitToParent({ event: 'title', provider: 'youtube', id: videoId, title });
+                        }
+                    } catch (_) {}
+                }
 
                 function applyYtVolume(vol) {
                     currentVolume = Math.max(0, Math.min(100, Number(vol)));
@@ -125,6 +138,7 @@
                             onReady: function () {
                                 isReady = true;
                                 emitToParent({ event: 'ready', provider: 'youtube' });
+                                emitYtTitle();
                                 try { applyYtVolume(currentVolume); } catch (_) {}
                                 if (autoplay) {
                                     try { ytPlayer.playVideo(); } catch (_) {}
@@ -132,6 +146,7 @@
                                 flushYtQueue();
                             },
                             onStateChange: function (ev) {
+                                emitYtTitle();
                                 const playing = ev.data === 1 || ev.data === 3;
                                 emitToParent({ event: 'state', provider: 'youtube', playing, rawState: ev.data });
                             },
@@ -173,6 +188,19 @@
                 let nicoUnitScale = null;
                 let lastSampleRaw = null;
                 let lastSampleWall = null;
+                let lastNicoTitle = '';
+
+                function emitNicoTitle(data) {
+                    if (!data || typeof data !== 'object') return;
+                    const raw = (data.videoInfo && typeof data.videoInfo.title === 'string')
+                        ? data.videoInfo.title
+                        : (typeof data.title === 'string' ? data.title : '');
+                    const title = raw.trim();
+                    if (title && title !== lastNicoTitle) {
+                        lastNicoTitle = title;
+                        emitToParent({ event: 'title', provider: 'nicovideo', id: videoId, title });
+                    }
+                }
 
                 function postNico(eventName, data) {
                     if (!iframe.contentWindow) return;
@@ -229,6 +257,7 @@
                         if (evName === 'loadComplete') {
                             isReady = true;
                             emitToParent({ event: 'ready', provider: 'nicovideo' });
+                            emitNicoTitle(data);
                             if (startSec > 0) {
                                 const initScale = nicoDurationRaw >= 15000 ? 1000 : 1;
                                 postNico('seek', { time: startSec * initScale });
@@ -247,6 +276,7 @@
                                 rawState: data.playerStatus
                             });
                         } else if (evName === 'playerMetadataChange') {
+                            emitNicoTitle(data);
                             const cur = Number(data.currentTime);
                             const dur = Number(data.duration);
                             if (Number.isFinite(dur) && dur > 0) {

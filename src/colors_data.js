@@ -1,4 +1,4 @@
-﻿// Default Character Database for standalone offline mode
+// Default Character Database for standalone offline mode
 const DEFAULT_COLORS_STD = {
     "Ken":  {
                 "color_1":  {
@@ -938,11 +938,11 @@ const DEFAULT_COLORS_STD = {
                  },
     "카후":  {
                "color_1":  {
-                               "bg":  "#ffffff,#0000ff",
-                               "txt":  "#0000ff,#ffffff"
+                               "bg":  "#0000ff,#16171a",
+                               "txt":  "#ffffff,#7b78ff"
                            },
                "color_2":  {
-                               "bg":  "#d3d3e4,#3e4154",
+                               "bg":  "#ecedff,#2f315c",
                                "txt":  "#212529,#ffffff"
                            }
            },

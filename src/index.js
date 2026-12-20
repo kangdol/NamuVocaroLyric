@@ -253,6 +253,51 @@ function getTauriInvoke() {
 
 
 // --- GLOBAL STATE ---
+const APP_DISPLAY_VERSION = "1.7.0";
+// Scheduled character release: 2026-12-22T00:00:00+09:00 (KST) = 2026-12-21T15:00:00Z
+const DEFOKO_EFFECTIVE_MS = 1797865200000;
+const DEFOKO_VANILLA_CHAR = {
+    color_1: { bg: "#b226ce,#16171a", txt: "#ffffff,#b226ce" },
+    color_2: { bg: "#fbebff,#4f3b57", txt: "#212529,#ffffff" },
+    aliases: ["우타네 우타", "우타네우타", "defoko"]
+};
+let _scheduledCharTimerId = null;
+
+function getEffectiveNowMs() {
+    return (typeof window.__NVL_NOW_OVERRIDE_MS === 'number') ? window.__NVL_NOW_OVERRIDE_MS : Date.now();
+}
+
+function applyScheduledStandardChars(targetDb) {
+    if (targetDb && getEffectiveNowMs() >= DEFOKO_EFFECTIVE_MS && !targetDb["데포코"]) {
+        targetDb["데포코"] = JSON.parse(JSON.stringify(DEFOKO_VANILLA_CHAR));
+        return true;
+    }
+    return false;
+}
+
+function scheduleUpcomingCharacterTimer() {
+    if (_scheduledCharTimerId !== null) {
+        clearTimeout(_scheduledCharTimerId);
+        _scheduledCharTimerId = null;
+    }
+    const remaining = DEFOKO_EFFECTIVE_MS - getEffectiveNowMs();
+    if (remaining <= 0) {
+        return;
+    }
+    // Clamp to max 32-bit signed int delay (~24.8 days) for safe setTimeout
+    const delay = Math.min(remaining + 250, 2147483647);
+    _scheduledCharTimerId = setTimeout(async () => {
+        _scheduledCharTimerId = null;
+        if (getEffectiveNowMs() >= DEFOKO_EFFECTIVE_MS) {
+            await loadDatabase();
+            if (typeof triggerRender === 'function') triggerRender(true);
+            if (typeof renderActiveCharsBar === 'function') renderActiveCharsBar();
+        } else {
+            scheduleUpcomingCharacterTimer();
+        }
+    }, delay);
+}
+
 let CHAR_DB = {}; // Mapped as: { "하츠네 미쿠": { color_1: {...}, color_2: {...}, category: "...", aliases: [...] } }
 let VERSION_OVERRIDE = null; // 디버그용 버전 강제 오버라이드
 let ACTIVE_CHARACTERS = []; // Array of active character names for the current song
@@ -426,6 +471,7 @@ async function checkAndRestoreAutosave() {
 document.addEventListener('DOMContentLoaded', async () => {
     document.body.classList.add('light-mode');
     await loadDatabase();
+    scheduleUpcomingCharacterTimer();
     await loadConfigFromServer();
     initTheme();
     applyTheme(); // Ensure initial classes are correctly set based on states
@@ -631,6 +677,7 @@ async function loadDatabase() {
         CHAR_DB = {};
         
         // Merge them into our primary runtime DB, storing their respective category
+        applyScheduledStandardChars(resStd);
         Object.keys(resStd).forEach(name => {
             const raw = resStd[name].aliases || [];
             const clean = Array.isArray(raw) ? raw.filter(a => a.toLowerCase() !== name.toLowerCase()) : [];
@@ -662,7 +709,8 @@ async function loadDatabase() {
         console.error("Failed to load database from server. Running on local colors_data.js fallback.", e);
         CHAR_DB = {};
         
-        const stdSource = (typeof DEFAULT_COLORS_STD !== 'undefined') ? DEFAULT_COLORS_STD : {};
+        const stdSource = (typeof DEFAULT_COLORS_STD !== 'undefined') ? { ...DEFAULT_COLORS_STD } : {};
+        applyScheduledStandardChars(stdSource);
         const sekaiSource = (typeof DEFAULT_COLORS_SEKAI !== 'undefined') ? DEFAULT_COLORS_SEKAI : {};
         const unitSource = (typeof DEFAULT_COLORS_UNIT !== 'undefined') ? DEFAULT_COLORS_UNIT : {};
         
@@ -2223,7 +2271,7 @@ function initPatchnotes() {
 
     // First run after update / fresh install check
     async function checkFirstRunPatchnotes() {
-        const CURRENT_VERSION = "1.7.0";
+        const CURRENT_VERSION = APP_DISPLAY_VERSION;
         try {
             const lastSeenVersion = localStorage.getItem('last_seen_patchnotes_version');
             if (lastSeenVersion !== CURRENT_VERSION) {
@@ -4514,7 +4562,7 @@ async function checkForUpdates() {
     }
 
     try {
-        const currentVersion = VERSION_OVERRIDE || (window.__TAURI__ && window.__TAURI__.app && window.__TAURI__.app.getVersion ? await window.__TAURI__.app.getVersion() : "1.7.0");
+        const currentVersion = VERSION_OVERRIDE || APP_DISPLAY_VERSION;
         console.log("Update check: App current version is", currentVersion);
         
         let latestVersion = null;
@@ -4717,6 +4765,8 @@ function parseMediaUrl(raw) {
 const MEDIA_STATE = {
     active: false,
     media: null,
+    videoTitle: '',
+    titleReqSeq: 0,
     mode: 'audio', // 'audio' | 'pip'
     playing: false,
     muted: false,
@@ -4870,11 +4920,80 @@ function initMediaPlayer() {
         }
     }
 
+    function updatePipTitleUI(useFallbackLabel = false) {
+        if (!pipBadge) return;
+        if (!MEDIA_STATE.active || !MEDIA_STATE.media) {
+            pipBadge.textContent = '원곡 PIP';
+            pipBadge.title = '';
+            return;
+        }
+        if (MEDIA_STATE.videoTitle) {
+            pipBadge.textContent = `▶ ${MEDIA_STATE.videoTitle}`;
+            pipBadge.title = MEDIA_STATE.videoTitle;
+            return;
+        }
+        if (useFallbackLabel) {
+            const fallback = MEDIA_STATE.media.label || (MEDIA_STATE.media.provider === 'youtube' ? 'YouTube' : '니코동');
+            pipBadge.textContent = `▶ ${fallback}`;
+            pipBadge.title = fallback;
+            return;
+        }
+        pipBadge.textContent = '▶ 제목 불러오는 중...';
+        pipBadge.title = MEDIA_STATE.media.label || '';
+    }
+
+    function setResolvedMediaTitle(provider, id, rawTitle) {
+        const clean = typeof rawTitle === 'string' ? rawTitle.replace(/\s+/g, ' ').trim() : '';
+        if (!clean) return;
+        if (!MEDIA_STATE.active || !MEDIA_STATE.media) return;
+        if (MEDIA_STATE.media.provider !== provider) return;
+        if (String(MEDIA_STATE.media.id).toLowerCase() !== String(id).toLowerCase()) return;
+        MEDIA_STATE.videoTitle = clean;
+        updatePipTitleUI(false);
+    }
+
+    async function fetchMediaTitleFast(parsed, seq) {
+        try {
+            if (parsed.provider === 'youtube') {
+                const targetUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${parsed.id}`)}&format=json`;
+                const useTauriHttp = Boolean(window.__TAURI__ && window.__TAURI__.http && typeof window.__TAURI__.http.fetch === 'function');
+                const res = useTauriHttp
+                    ? await window.__TAURI__.http.fetch(targetUrl, { method: 'GET' })
+                    : await fetch(targetUrl, { method: 'GET' });
+                if (res && res.ok) {
+                    const data = typeof res.json === 'function' ? await res.json() : res.data;
+                    if (MEDIA_STATE.titleReqSeq === seq && data && typeof data.title === 'string') {
+                        setResolvedMediaTitle('youtube', parsed.id, data.title);
+                    }
+                }
+            } else if (parsed.provider === 'nicovideo') {
+                // Desktop Tauri only: ext.nicovideo.jp lacks CORS headers so Web relies on player_bridge loadComplete videoInfo.title
+                if (window.__TAURI__ && window.__TAURI__.http && typeof window.__TAURI__.http.fetch === 'function') {
+                    const targetUrl = `https://ext.nicovideo.jp/api/getthumbinfo/${encodeURIComponent(parsed.id)}`;
+                    const res = await window.__TAURI__.http.fetch(targetUrl, { method: 'GET' });
+                    if (res && res.ok) {
+                        const xmlText = typeof res.text === 'function' ? await res.text() : String(res.data || '');
+                        const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+                        const titleEl = doc.querySelector('thumb > title');
+                        if (MEDIA_STATE.titleReqSeq === seq && titleEl && titleEl.textContent) {
+                            setResolvedMediaTitle('nicovideo', parsed.id, titleEl.textContent);
+                        }
+                    }
+                }
+            }
+        } catch (_) {
+            // Silently ignore; player_bridge.html event or 5s timeout fallback will handle UI
+        }
+    }
+
     function stopMediaPlayback() {
         MEDIA_STATE.active = false;
         MEDIA_STATE.media = null;
+        MEDIA_STATE.videoTitle = '';
+        MEDIA_STATE.titleReqSeq += 1;
         MEDIA_STATE.playing = false;
         pipIframe.src = 'about:blank';
+        updatePipTitleUI(false);
         updatePlayPauseIcons();
         applyMediaMode('audio');
         if (btnStop) btnStop.classList.add('hidden');
@@ -4933,15 +5052,25 @@ function initMediaPlayer() {
 
         MEDIA_STATE.active = true;
         MEDIA_STATE.media = parsed;
-        if (pipBadge) pipBadge.textContent = parsed.provider === 'youtube' ? `▶ YouTube` : `▶ 니코동`;
         if (btnStop) btnStop.classList.remove('hidden');
 
         applyMediaMode(mode);
 
         if (!sameMedia) {
+            MEDIA_STATE.videoTitle = '';
+            const seq = ++MEDIA_STATE.titleReqSeq;
+            updatePipTitleUI(false);
+            fetchMediaTitleFast(parsed, seq);
+            setTimeout(() => {
+                if (MEDIA_STATE.titleReqSeq === seq && MEDIA_STATE.active && !MEDIA_STATE.videoTitle) {
+                    updatePipTitleUI(true);
+                }
+            }, 5000);
             MEDIA_STATE.playing = false;
             updatePlayPauseIcons();
             pipIframe.src = bridgeUrl;
+        } else {
+            updatePipTitleUI(false);
         }
     }
 
@@ -5081,11 +5210,16 @@ function initMediaPlayer() {
         if (msg.event === 'state') {
             MEDIA_STATE.playing = Boolean(msg.playing);
             updatePlayPauseIcons();
+        } else if (msg.event === 'title') {
+            setResolvedMediaTitle(msg.provider, msg.id, msg.title);
         } else if (msg.event === 'hotkey') {
             handleMediaHotkey(msg.key);
         } else if (msg.event === 'error') {
             MEDIA_STATE.playing = false;
             updatePlayPauseIcons();
+            if (!MEDIA_STATE.videoTitle) {
+                updatePipTitleUI(true);
+            }
             if (msg.provider === 'youtube' && (msg.code === 101 || msg.code === 150 || msg.code === 153)) {
                 showToast('업로더가 외부 재생을 제한했거나 임베드할 수 없는 유튜브 영상입니다.', 'danger-user');
             } else {
