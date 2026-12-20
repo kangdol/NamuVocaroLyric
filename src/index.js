@@ -242,6 +242,51 @@ function getTauriInvoke() {
 
 
 // --- GLOBAL STATE ---
+const APP_DISPLAY_VERSION = "1.6.1.1";
+// Scheduled character release: 2026-12-22T00:00:00+09:00 (KST) = 2026-12-21T15:00:00Z
+const DEFOKO_EFFECTIVE_MS = 1797865200000;
+const DEFOKO_VANILLA_CHAR = {
+    color_1: { bg: "#b226ce,#16171a", txt: "#ffffff,#b226ce" },
+    color_2: { bg: "#fbebff,#4f3b57", txt: "#212529,#ffffff" },
+    aliases: ["우타네 우타", "우타네우타", "defoko"]
+};
+let _scheduledCharTimerId = null;
+
+function getEffectiveNowMs() {
+    return (typeof window.__NVL_NOW_OVERRIDE_MS === 'number') ? window.__NVL_NOW_OVERRIDE_MS : Date.now();
+}
+
+function applyScheduledStandardChars(targetDb) {
+    if (targetDb && getEffectiveNowMs() >= DEFOKO_EFFECTIVE_MS && !targetDb["데포코"]) {
+        targetDb["데포코"] = JSON.parse(JSON.stringify(DEFOKO_VANILLA_CHAR));
+        return true;
+    }
+    return false;
+}
+
+function scheduleUpcomingCharacterTimer() {
+    if (_scheduledCharTimerId !== null) {
+        clearTimeout(_scheduledCharTimerId);
+        _scheduledCharTimerId = null;
+    }
+    const remaining = DEFOKO_EFFECTIVE_MS - getEffectiveNowMs();
+    if (remaining <= 0) {
+        return;
+    }
+    // Clamp to max 32-bit signed int delay (~24.8 days) for safe setTimeout
+    const delay = Math.min(remaining + 250, 2147483647);
+    _scheduledCharTimerId = setTimeout(async () => {
+        _scheduledCharTimerId = null;
+        if (getEffectiveNowMs() >= DEFOKO_EFFECTIVE_MS) {
+            await loadDatabase();
+            if (typeof triggerRender === 'function') triggerRender(true);
+            if (typeof renderActiveCharsBar === 'function') renderActiveCharsBar();
+        } else {
+            scheduleUpcomingCharacterTimer();
+        }
+    }, delay);
+}
+
 let CHAR_DB = {}; // Mapped as: { "하츠네 미쿠": { color_1: {...}, color_2: {...}, category: "...", aliases: [...] } }
 let VERSION_OVERRIDE = null; // 디버그용 버전 강제 오버라이드
 let ACTIVE_CHARACTERS = []; // Array of active character names for the current song
@@ -412,6 +457,7 @@ async function checkAndRestoreAutosave() {
 document.addEventListener('DOMContentLoaded', async () => {
     document.body.classList.add('light-mode');
     await loadDatabase();
+    scheduleUpcomingCharacterTimer();
     await loadConfigFromServer();
     initTheme();
     applyTheme(); // Ensure initial classes are correctly set based on states
@@ -605,6 +651,7 @@ async function loadDatabase() {
         CHAR_DB = {};
         
         // Merge them into our primary runtime DB, storing their respective category
+        applyScheduledStandardChars(resStd);
         Object.keys(resStd).forEach(name => {
             const raw = resStd[name].aliases || [];
             const clean = Array.isArray(raw) ? raw.filter(a => a.toLowerCase() !== name.toLowerCase()) : [];
@@ -636,7 +683,8 @@ async function loadDatabase() {
         console.error("Failed to load database from server. Running on local colors_data.js fallback.", e);
         CHAR_DB = {};
         
-        const stdSource = (typeof DEFAULT_COLORS_STD !== 'undefined') ? DEFAULT_COLORS_STD : {};
+        const stdSource = (typeof DEFAULT_COLORS_STD !== 'undefined') ? { ...DEFAULT_COLORS_STD } : {};
+        applyScheduledStandardChars(stdSource);
         const sekaiSource = (typeof DEFAULT_COLORS_SEKAI !== 'undefined') ? DEFAULT_COLORS_SEKAI : {};
         const unitSource = (typeof DEFAULT_COLORS_UNIT !== 'undefined') ? DEFAULT_COLORS_UNIT : {};
         
@@ -2171,7 +2219,7 @@ function initPatchnotes() {
 
     // First run after update / fresh install check
     async function checkFirstRunPatchnotes() {
-        const CURRENT_VERSION = "1.6.1";
+        const CURRENT_VERSION = APP_DISPLAY_VERSION;
         try {
             const lastSeenVersion = localStorage.getItem('last_seen_patchnotes_version');
             if (lastSeenVersion !== CURRENT_VERSION) {
@@ -4460,7 +4508,7 @@ async function checkForUpdates() {
     }
 
     try {
-        const currentVersion = VERSION_OVERRIDE || (window.__TAURI__ && window.__TAURI__.app && window.__TAURI__.app.getVersion ? await window.__TAURI__.app.getVersion() : "1.6.1");
+        const currentVersion = VERSION_OVERRIDE || APP_DISPLAY_VERSION;
         console.log("Update check: App current version is", currentVersion);
         
         let latestVersion = null;

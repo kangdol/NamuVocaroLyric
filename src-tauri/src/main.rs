@@ -12,6 +12,64 @@ const VANILLA_SEKAI: &str = include_str!("../../data/colors_sekai.json");
 const VANILLA_UNIT: &str = include_str!("../../data/colors_unit.json");
 const VANILLA_PATCHNOTES: &str = include_str!("../../data/patchnotes.json");
 
+// Scheduled character release timestamps (UTC epoch seconds)
+// 2026-12-22T00:00:00+09:00 (KST) = 2026-12-21T15:00:00Z
+const DEFOKO_EFFECTIVE_UNIX_SEC: i64 = 1797865200;
+
+fn defoko_vanilla_entry() -> serde_json::Value {
+    json!({
+        "color_1": {
+            "bg": "#b226ce,#16171a",
+            "txt": "#ffffff,#b226ce"
+        },
+        "color_2": {
+            "bg": "#fbebff,#4f3b57",
+            "txt": "#212529,#ffffff"
+        },
+        "aliases": ["우타네 우타", "우타네우타", "defoko"]
+    })
+}
+
+fn apply_scheduled_standard_chars_at(
+    db: &mut serde_json::Map<String, serde_json::Value>,
+    now_unix_sec: i64,
+) {
+    if now_unix_sec >= DEFOKO_EFFECTIVE_UNIX_SEC && !db.contains_key("데포코") {
+        db.insert("데포코".to_string(), defoko_vanilla_entry());
+    }
+}
+
+fn load_vanilla_db_map(category: &str) -> serde_json::Map<String, serde_json::Value> {
+    let org_path = get_character_db_path(category);
+    let mut map = serde_json::Map::new();
+    if org_path.exists() {
+        if let Ok(content) = fs::read_to_string(&org_path) {
+            if let Ok(serde_json::Value::Object(org_map)) =
+                serde_json::from_str::<serde_json::Value>(strip_bom(&content))
+            {
+                map = org_map;
+            }
+        }
+    }
+    if category != "sekai" && category != "unit" {
+        let now_sec = chrono::Utc::now().timestamp();
+        apply_scheduled_standard_chars_at(&mut map, now_sec);
+    }
+    map
+}
+
+fn sync_vanilla_file(path: &PathBuf, vanilla_raw: &str, label: &str) -> Result<(), String> {
+    let target = strip_bom(vanilla_raw);
+    let needs_write = match fs::read_to_string(path) {
+        Ok(existing) => strip_bom(&existing) != target,
+        Err(_) => true,
+    };
+    if needs_write {
+        fs::write(path, target).map_err(|e| format!("Failed to write default {}: {}", label, e))?;
+    }
+    Ok(())
+}
+
 fn strip_bom(s: &str) -> &str {
     s.strip_prefix('\u{FEFF}').unwrap_or(s)
 }
@@ -172,17 +230,8 @@ fn save_character(
     // 2. Handle name changes during edit
     if is_edit && !orig_name.is_empty() && orig_name != name {
         // If the old name was in the original (pure) database, we must hide it via deleted: true
-        let org_path = get_character_db_path(&category);
-        let mut in_original = false;
-        if org_path.exists() {
-            if let Ok(content) = fs::read_to_string(&org_path) {
-                if let Ok(serde_json::Value::Object(org_map)) = serde_json::from_str::<serde_json::Value>(strip_bom(&content)) {
-                    if org_map.contains_key(&orig_name) {
-                        in_original = true;
-                    }
-                }
-            }
-        }
+        let org_map = load_vanilla_db_map(&category);
+        let in_original = org_map.contains_key(&orig_name);
 
         if in_original {
             custom_db.insert(orig_name, json!({ "deleted": true }));
@@ -192,17 +241,8 @@ fn save_character(
     }
 
     // 3. Determine if the new character modifies a pure character or adds a new one
-    let org_path = get_character_db_path(&category);
-    let mut in_original = false;
-    if org_path.exists() {
-        if let Ok(content) = fs::read_to_string(&org_path) {
-            if let Ok(serde_json::Value::Object(org_map)) = serde_json::from_str::<serde_json::Value>(strip_bom(&content)) {
-                if org_map.contains_key(&name) {
-                    in_original = true;
-                }
-            }
-        }
-    }
+    let org_map = load_vanilla_db_map(&category);
+    let in_original = org_map.contains_key(&name);
 
     let custom_type = if in_original { "modified" } else { "added" };
 
@@ -249,17 +289,8 @@ fn delete_character(category: String, name: String) -> Result<(), String> {
     };
 
     // 2. Check if the character belongs to the pure database
-    let org_path = get_character_db_path(&category);
-    let mut in_original = false;
-    if org_path.exists() {
-        if let Ok(content) = fs::read_to_string(&org_path) {
-            if let Ok(serde_json::Value::Object(org_map)) = serde_json::from_str::<serde_json::Value>(strip_bom(&content)) {
-                if org_map.contains_key(&name) {
-                    in_original = true;
-                }
-            }
-        }
-    }
+    let org_map = load_vanilla_db_map(&category);
+    let in_original = org_map.contains_key(&name);
 
     if in_original {
         // If in original DB, mark as deleted: true in custom DB to override/hide it
@@ -280,17 +311,8 @@ fn delete_character(category: String, name: String) -> Result<(), String> {
 
 #[tauri::command]
 fn load_character_db(category: String) -> Result<serde_json::Value, String> {
-    // 1. Load original (pure) database
-    let org_path = get_character_db_path(&category);
-    let mut merged_db = serde_json::Map::new();
-
-    if org_path.exists() {
-        if let Ok(content) = fs::read_to_string(&org_path) {
-            if let Ok(serde_json::Value::Object(org_map)) = serde_json::from_str::<serde_json::Value>(strip_bom(&content)) {
-                merged_db = org_map;
-            }
-        }
-    }
+    // 1. Load original (pure) database (including any scheduled releases)
+    let mut merged_db = load_vanilla_db_map(&category);
 
     // 2. Load custom overrides and merge them
     let custom_path = get_custom_character_db_path(&category);
@@ -537,34 +559,15 @@ fn exit_app() {
     std::process::exit(0);
 }
 
-// Helper to make sure default DB files exist on startup
+// Helper to make sure default DB files exist and stay synced with bundled vanilla data on startup
 fn ensure_db_files_exist() -> Result<(), String> {
     let data_dir = get_data_dir();
     fs::create_dir_all(&data_dir).map_err(|e| format!("Failed to create data directory: {}", e))?;
 
-    let std_path = data_dir.join("colors.json");
-    if !std_path.exists() {
-        fs::write(&std_path, strip_bom(VANILLA_STD))
-            .map_err(|e| format!("Failed to write default colors.json: {}", e))?;
-    }
-
-    let sekai_path = data_dir.join("colors_sekai.json");
-    if !sekai_path.exists() {
-        fs::write(&sekai_path, strip_bom(VANILLA_SEKAI))
-            .map_err(|e| format!("Failed to write default colors_sekai.json: {}", e))?;
-    }
-
-    let unit_path = data_dir.join("colors_unit.json");
-    if !unit_path.exists() {
-        fs::write(&unit_path, strip_bom(VANILLA_UNIT))
-            .map_err(|e| format!("Failed to write default colors_unit.json: {}", e))?;
-    }
-
-    let patchnotes_path = data_dir.join("patchnotes.json");
-    if !patchnotes_path.exists() {
-        fs::write(&patchnotes_path, strip_bom(VANILLA_PATCHNOTES))
-            .map_err(|e| format!("Failed to write default patchnotes.json: {}", e))?;
-    }
+    sync_vanilla_file(&data_dir.join("colors.json"), VANILLA_STD, "colors.json")?;
+    sync_vanilla_file(&data_dir.join("colors_sekai.json"), VANILLA_SEKAI, "colors_sekai.json")?;
+    sync_vanilla_file(&data_dir.join("colors_unit.json"), VANILLA_UNIT, "colors_unit.json")?;
+    sync_vanilla_file(&data_dir.join("patchnotes.json"), VANILLA_PATCHNOTES, "patchnotes.json")?;
 
     Ok(())
 }
@@ -573,10 +576,7 @@ fn ensure_db_files_exist() -> Result<(), String> {
 fn load_patchnotes() -> Result<serde_json::Value, String> {
     let data_dir = get_data_dir();
     let patchnotes_path = data_dir.join("patchnotes.json");
-    if !patchnotes_path.exists() {
-        fs::write(&patchnotes_path, strip_bom(VANILLA_PATCHNOTES))
-            .map_err(|e| format!("Failed to write default patchnotes.json: {}", e))?;
-    }
+    sync_vanilla_file(&patchnotes_path, VANILLA_PATCHNOTES, "patchnotes.json")?;
 
     let content = fs::read_to_string(&patchnotes_path)
         .map_err(|e| format!("Failed to read patchnotes.json: {}", e))?;
@@ -649,5 +649,38 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kafu_has_updated_colors_in_vanilla_std() {
+        let parsed: serde_json::Value =
+            serde_json::from_str(strip_bom(VANILLA_STD)).expect("valid colors.json");
+        let kafu = parsed.get("카후").expect("카후 entry exists");
+        assert_eq!(kafu["color_1"]["bg"], "#0000ff,#16171a");
+        assert_eq!(kafu["color_1"]["txt"], "#ffffff,#7b78ff");
+        assert_eq!(kafu["color_2"]["bg"], "#ecedff,#2f315c");
+        assert_eq!(kafu["color_2"]["txt"], "#212529,#ffffff");
+    }
+
+    #[test]
+    fn defoko_activates_at_exact_kst_midnight() {
+        let mut map = serde_json::Map::new();
+        apply_scheduled_standard_chars_at(&mut map, DEFOKO_EFFECTIVE_UNIX_SEC - 1);
+        assert!(!map.contains_key("데포코"));
+
+        apply_scheduled_standard_chars_at(&mut map, DEFOKO_EFFECTIVE_UNIX_SEC);
+        let defoko = map.get("데포코").expect("데포코 active at effective timestamp");
+        assert_eq!(defoko["color_1"]["bg"], "#b226ce,#16171a");
+        assert_eq!(defoko["color_1"]["txt"], "#ffffff,#b226ce");
+        assert_eq!(defoko["color_2"]["bg"], "#fbebff,#4f3b57");
+        assert_eq!(defoko["color_2"]["txt"], "#212529,#ffffff");
+        let aliases = defoko["aliases"].as_array().expect("aliases array");
+        assert!(aliases.iter().any(|v| v == "우타네 우타"));
+        assert!(aliases.iter().any(|v| v == "defoko"));
+    }
 }
 

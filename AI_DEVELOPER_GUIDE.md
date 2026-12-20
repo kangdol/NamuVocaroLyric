@@ -1,7 +1,7 @@
 # SYSTEM PROMPT & ARCHITECTURAL SPECIFICATION FOR AI ASSISTANTS
 
 > **PROJECT**: NamuVocaroLyric (나무보카로가사)  
-> **CURRENT VERSION**: 1.6.1  
+> **CURRENT VERSION**: 1.6.1.1  
 > **TARGET AUDIENCE**: AI Coding Agents, LLM Subagents, and Automation Models resuming or extending this repository.  
 > **PRIMARY REPO PATH**: `C:\Users\kangd\Documents\antigravity\wonderful-pasteur`  
 > **OPERATING SYSTEM**: Windows 10/11 (PowerShell environment)
@@ -49,7 +49,7 @@ wonderful-pasteur/
 │
 ├── 배포 폴더/                    # LOCAL RELEASE & DISTRIBUTION MIRROR
 │   ├── NamuVocaroLyric.exe       # Shipped release binary
-│   ├── namuvocarolyric_1.6.1_installer.exe # Standalone NSIS installer
+│   ├── namuvocarolyric_1.6.1.1_installer.exe # Standalone NSIS installer
 │   └── data/patchnotes.json      # Mirror of patchnotes DB
 │
 └── updater/                      # ISOLATED LEGACY UPDATER (DO NOT TOUCH)
