@@ -23,16 +23,35 @@ const MIME = {
 };
 
 const server = http.createServer((req, res) => {
-    let reqPath = decodeURIComponent(req.url.split('?')[0]);
+    let reqPath;
+    try {
+        reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
+    } catch (_) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('400 Bad Request');
+        return;
+    }
     if (reqPath === '/' || reqPath === '') reqPath = '/index.html';
 
-    let filePath;
+    let baseDir;
+    let relPath;
     if (reqPath.startsWith('/data/')) {
-        filePath = path.join(DATA, reqPath.replace(/^\/data\//, ''));
+        baseDir = DATA;
+        relPath = reqPath.slice('/data/'.length);
     } else if (reqPath === '/patchnotes.json') {
-        filePath = path.join(DATA, 'patchnotes.json');
+        baseDir = DATA;
+        relPath = 'patchnotes.json';
     } else {
-        filePath = path.join(SRC, reqPath);
+        baseDir = SRC;
+        relPath = reqPath.replace(/^\/+/, '');
+    }
+
+    const safeBase = path.resolve(baseDir);
+    const filePath = path.resolve(safeBase, relPath);
+    if (filePath !== safeBase && !filePath.startsWith(safeBase + path.sep)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('403 Forbidden');
+        return;
     }
 
     fs.readFile(filePath, (err, data) => {

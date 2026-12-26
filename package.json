@@ -5,7 +5,8 @@
   "main": "src/index.js",
   "scripts": {
     "tauri": "tauri",
-    "web": "node scripts/dev_web.js"
+    "web": "node scripts/dev_web.js",
+    "test": "node --test tests/*.test.js"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1"

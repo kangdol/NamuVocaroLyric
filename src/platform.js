@@ -22,6 +22,7 @@
         // 1. Environment Queries
         isTauri: () => typeof window !== 'undefined' && Boolean(window.__TAURI__ || window.__TAURI_INTERNALS__),
         isWeb: () => !Platform.isTauri(),
+        getTauriInvoke,
         invoke(cmd, args) {
             const fn = getTauriInvoke();
             if (fn) return fn(cmd, args);
@@ -108,6 +109,11 @@
                     size: new Blob([content]).size
                 };
 
+                // If saving a formal file, remove temporary autosave before writing once
+                if (fullName !== '_autosave.txt') {
+                    delete store['_autosave.txt'];
+                }
+
                 try {
                     localStorage.setItem('nvl_lyrics_files', JSON.stringify(store));
                 } catch (e) {
@@ -116,14 +122,6 @@
                         showToast("브라우저 저장 공간이 부족합니다! 가사를 PC로 다운로드하여 저장해 주세요.", 'danger-user');
                     }
                     return { status: 'error', message: 'Quota exceeded' };
-                }
-
-                // If saving a formal file, delete temporary autosave
-                if (fullName !== '_autosave.txt') {
-                    delete store['_autosave.txt'];
-                    try {
-                        localStorage.setItem('nvl_lyrics_files', JSON.stringify(store));
-                    } catch (_) {}
                 }
 
                 return {
@@ -236,12 +234,19 @@
                     custom[origName] = { deleted: true };
                 }
 
+                const vanillaSource = category === 'sekai'
+                    ? (typeof DEFAULT_COLORS_SEKAI !== 'undefined' ? DEFAULT_COLORS_SEKAI : {})
+                    : category === 'unit'
+                        ? (typeof DEFAULT_COLORS_UNIT !== 'undefined' ? DEFAULT_COLORS_UNIT : {})
+                        : (typeof DEFAULT_COLORS_STD !== 'undefined' ? DEFAULT_COLORS_STD : {});
+                const inOriginal = Object.prototype.hasOwnProperty.call(vanillaSource, name);
+
                 custom[name] = {
                     color_1: color1 || {},
                     color_2: color2 || {},
                     aliases: aliases || [],
                     deleted: false,
-                    custom_type: 'modified'
+                    custom_type: inOriginal ? 'modified' : 'added'
                 };
 
                 try {
@@ -337,23 +342,29 @@
                         input.style.display = 'none';
                         document.body.appendChild(input);
 
-                        input.onchange = (e) => {
+                        let settled = false;
+                        const finish = (val) => {
+                            if (settled) return;
+                            settled = true;
+                            if (input.parentNode) input.parentNode.removeChild(input);
+                            resolve(val);
+                        };
+
+                        input.addEventListener('cancel', () => finish(null));
+                        input.addEventListener('change', (e) => {
                             const file = e.target.files && e.target.files[0];
                             if (!file) {
-                                document.body.removeChild(input);
-                                return resolve(null);
+                                return finish(null);
                             }
                             const reader = new FileReader();
                             reader.onload = (event) => {
-                                document.body.removeChild(input);
-                                resolve({ filename: file.name, content: event.target.result });
+                                finish({ filename: file.name, content: event.target.result });
                             };
                             reader.onerror = () => {
-                                document.body.removeChild(input);
-                                resolve(null);
+                                finish(null);
                             };
                             reader.readAsText(file);
-                        };
+                        });
 
                         input.click();
                     });
@@ -438,10 +449,126 @@
     };
 
     // =========================================================================
-    // Virtual Fetch Interceptor for Web Environment
-    // Intercepts REST-style calls made by index.js and redirects to Platform.storage
+    // Unified Fetch Interceptor (Tauri IPC Adapter & Web Virtual Storage)
     // =========================================================================
-    if (Platform.isWeb()) {
+    if (Platform.isTauri()) {
+        const originalFetch = window.fetch;
+        window.fetch = async function(url, options = {}) {
+            const urlStr = typeof url === 'string' ? url : (url.url || String(url));
+            const invoke = getTauriInvoke();
+            if (!invoke) return originalFetch.apply(this, arguments);
+
+            const okResp = (data) => ({
+                ok: true,
+                status: 200,
+                json: async () => data,
+                text: async () => (typeof data === 'string' ? data : JSON.stringify(data))
+            });
+
+            try {
+                // 1. Config
+                if (urlStr === '/api/config') return okResp(await invoke('load_config'));
+                if (urlStr === '/api/save-config') {
+                    await invoke('save_config', { config: JSON.parse(options.body || '{}') });
+                    return okResp({ status: 'saved' });
+                }
+                if (urlStr === '/api/reset-all') {
+                    await invoke('reset_all_data');
+                    return okResp({ status: 'success' });
+                }
+
+                // 2. Character DB
+                if (urlStr === '/colors.json') return okResp(await invoke('load_character_db', { category: 'standard' }));
+                if (urlStr === '/colors_sekai.json') return okResp(await invoke('load_character_db', { category: 'sekai' }));
+                if (urlStr === '/colors_unit.json') return okResp(await invoke('load_character_db', { category: 'unit' }));
+                if (urlStr === '/api/save') {
+                    const body = JSON.parse(options.body || '{}');
+                    await invoke('save_character', {
+                        category: body.category || '',
+                        isEdit: !!body.isEdit,
+                        origName: body.origName || '',
+                        name: body.name || '',
+                        color1: body.color_1 || {},
+                        color2: body.color_2 || {},
+                        aliases: body.aliases || []
+                    });
+                    return okResp({ status: 'success' });
+                }
+                if (urlStr === '/api/delete') {
+                    const body = JSON.parse(options.body || '{}');
+                    await invoke('delete_character', {
+                        category: body.category || '',
+                        name: body.name || ''
+                    });
+                    return okResp({ status: 'success' });
+                }
+
+                // 3. Lyrics
+                if (urlStr === '/api/save-lyrics') {
+                    const body = JSON.parse(options.body || '{}');
+                    return okResp(await invoke('save_lyrics', { filename: body.filename, content: body.content }));
+                }
+                if (urlStr === '/api/delete-lyrics') {
+                    const body = JSON.parse(options.body || '{}');
+                    await invoke('delete_lyrics', { filename: body.filename });
+                    return okResp({ status: 'success' });
+                }
+                if (urlStr === '/api/list-lyrics') return okResp(await invoke('list_lyrics'));
+                if (urlStr.startsWith('/api/load-lyrics')) {
+                    let filename = '';
+                    const qIdx = urlStr.indexOf('?');
+                    if (qIdx !== -1) {
+                        filename = new URLSearchParams(urlStr.substring(qIdx)).get('file') || '';
+                    }
+                    return okResp(await invoke('load_lyrics', { filename }));
+                }
+
+                // 4. Patchnotes & Media Bridge
+                if (urlStr === '/api/patchnotes' || urlStr === '/data/patchnotes.json' || urlStr === 'data/patchnotes.json') {
+                    return okResp(await invoke('load_patchnotes'));
+                }
+                if (urlStr === '/api/media-bridge-url') {
+                    const bridgeUrl = await invoke('get_media_bridge_url');
+                    return okResp({ url: bridgeUrl });
+                }
+
+                // 5. Logging & Process Exit
+                if (urlStr === '/api/log-text') {
+                    const body = JSON.parse(options.body || '{}');
+                    await invoke('log_text', { rawText: body.rawText || '', markdownCode: body.markdownCode || '' });
+                    return okResp({ status: 'logged' });
+                }
+                if (urlStr === '/api/log-error') {
+                    const body = JSON.parse(options.body || '{}');
+                    await invoke('log_error', {
+                        code: String(body.code || ''),
+                        errorType: body.type || '',
+                        message: body.message || '',
+                        stack: body.stack || ''
+                    });
+                    return okResp({ status: 'logged' });
+                }
+                if (urlStr === '/api/force-exit') {
+                    await invoke('force_exit');
+                    return okResp({ status: 'exiting' });
+                }
+                if (urlStr === '/api/exit-app') {
+                    await invoke('exit_app');
+                    return okResp({ status: 'exiting' });
+                }
+            } catch (err) {
+                console.error(`Tauri IPC Invoke error for ${urlStr}:`, err);
+                return {
+                    ok: false,
+                    status: 500,
+                    json: async () => { throw err; },
+                    text: async () => { throw err; }
+                };
+            }
+
+            return originalFetch.apply(this, arguments);
+        };
+    } else if (Platform.isWeb()) {
         const originalFetch = window.fetch;
         window.fetch = async function(url, options = {}) {
             const rawUrl = typeof url === 'string' ? url : (url.url || String(url));
@@ -557,4 +684,5 @@
 
     // Expose globally
     window.Platform = Platform;
+    window.getTauriInvoke = getTauriInvoke;
 })();

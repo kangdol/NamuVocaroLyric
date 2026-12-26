@@ -13,6 +13,34 @@ const VANILLA_UNIT: &str = include_str!("../../data/colors_unit.json");
 const VANILLA_PATCHNOTES: &str = include_str!("../../data/patchnotes.json");
 const PLAYER_BRIDGE_HTML: &str = include_str!("../../src/player_bridge.html");
 static MEDIA_BRIDGE_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+static ACTIVE_BRIDGE_CONNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MAX_BRIDGE_CONNS: usize = 16;
+
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static LOGS_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+struct BridgeConnGuard;
+impl Drop for BridgeConnGuard {
+    fn drop(&mut self) {
+        ACTIVE_BRIDGE_CONNS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn spawn_bridge_conn(mut stream: std::net::TcpStream) {
+    use std::io::Write;
+    use std::sync::atomic::Ordering;
+    let prev = ACTIVE_BRIDGE_CONNS.fetch_add(1, Ordering::Relaxed);
+    if prev >= MAX_BRIDGE_CONNS {
+        ACTIVE_BRIDGE_CONNS.fetch_sub(1, Ordering::Relaxed);
+        let resp = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(resp.as_bytes());
+        return;
+    }
+    std::thread::spawn(move || {
+        let _guard = BridgeConnGuard;
+        handle_media_bridge_stream(stream);
+    });
+}
 
 fn handle_media_bridge_stream(mut stream: std::net::TcpStream) {
     use std::io::{Read, Write};
@@ -36,13 +64,36 @@ fn handle_media_bridge_stream(mut stream: std::net::TcpStream) {
         }
     }
 
+    let req_text = String::from_utf8_lossy(&req_buf);
+    let first_line = req_text.lines().next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let raw_target = parts.next().unwrap_or("");
+    let path = raw_target.split('?').next().unwrap_or("");
+
+    if method != "GET" && method != "HEAD" {
+        let resp = "HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.flush();
+        return;
+    }
+
+    if path != "/player_bridge.html" {
+        let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.flush();
+        return;
+    }
+
     let body = PLAYER_BRIDGE_HTML.as_bytes();
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nReferrer-Policy: strict-origin-when-cross-origin\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(body);
+    if method == "GET" {
+        let _ = stream.write_all(body);
+    }
     let _ = stream.flush();
 }
 
@@ -61,7 +112,7 @@ fn ensure_media_bridge_server() -> Result<u16, String> {
     std::thread::spawn(move || {
         for stream in listener_v4.incoming() {
             if let Ok(s) = stream {
-                std::thread::spawn(move || handle_media_bridge_stream(s));
+                spawn_bridge_conn(s);
             }
         }
     });
@@ -71,7 +122,7 @@ fn ensure_media_bridge_server() -> Result<u16, String> {
         std::thread::spawn(move || {
             for stream in listener_v6.incoming() {
                 if let Ok(s) = stream {
-                    std::thread::spawn(move || handle_media_bridge_stream(s));
+                    spawn_bridge_conn(s);
                 }
             }
         });
@@ -117,88 +168,89 @@ fn strip_bom(s: &str) -> &str {
     s.strip_prefix('\u{FEFF}').unwrap_or(s)
 }
 
-// Helper to get data directory path (checks exe dir first, then current dir)
+fn resolve_project_subdir(dir_name: &str) -> PathBuf {
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            let mut path = exe_dir.to_path_buf();
+            for _ in 0..5 {
+                if path.join(dir_name).is_dir() {
+                    return path.join(dir_name);
+                }
+                if let Some(parent) = path.parent() {
+                    path = parent.to_path_buf();
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    for _ in 0..5 {
+        if path.join(dir_name).is_dir() {
+            return path.join(dir_name);
+        }
+        if let Some(parent) = path.parent() {
+            path = parent.to_path_buf();
+        } else {
+            break;
+        }
+    }
+    PathBuf::from(dir_name)
+}
+
+// Helper to get data directory path (cached via OnceLock)
 fn get_data_dir() -> PathBuf {
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            let mut path = exe_dir.to_path_buf();
-            for _ in 0..5 {
-                if path.join("data").is_dir() {
-                    return path.join("data");
-                }
-                if let Some(parent) = path.parent() {
-                    path = parent.to_path_buf();
-                } else {
-                    break;
-                }
-            }
-        }
-    }
-
-    let mut path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    for _ in 0..5 {
-        if path.join("data").is_dir() {
-            return path.join("data");
-        }
-        if let Some(parent) = path.parent() {
-            path = parent.to_path_buf();
-        } else {
-            break;
-        }
-    }
-    PathBuf::from("data")
+    DATA_DIR.get_or_init(|| resolve_project_subdir("data")).clone()
 }
 
-// Helper to get logs directory path
+// Helper to get logs directory path (cached via OnceLock)
 fn get_logs_dir() -> PathBuf {
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            let mut path = exe_dir.to_path_buf();
-            for _ in 0..5 {
-                if path.join("logs").is_dir() {
-                    return path.join("logs");
-                }
-                if let Some(parent) = path.parent() {
-                    path = parent.to_path_buf();
-                } else {
-                    break;
-                }
-            }
-        }
-    }
-
-    let mut path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    for _ in 0..5 {
-        if path.join("logs").is_dir() {
-            return path.join("logs");
-        }
-        if let Some(parent) = path.parent() {
-            path = parent.to_path_buf();
-        } else {
-            break;
-        }
-    }
-    PathBuf::from("logs")
+    LOGS_DIR.get_or_init(|| resolve_project_subdir("logs")).clone()
 }
 
-// Sanitize filename to only contain safe characters (matches PowerShell server behavior)
+// Sanitize filename: preserves Unicode (Korean, Japanese, etc.) while blocking Windows forbidden chars, traversal, and reserved device names
 fn sanitize_filename(filename: &str) -> String {
-    let mut safe_name = String::new();
-    for c in filename.chars() {
-        let code = c as u32;
-        if (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || // A-Z, a-z
-           (code >= 48 && code <= 57) || // 0-9
-           code == 32 || code == 45 || code == 95 || code == 46 || // space, hyphen, underscore, dot
-           (code >= 0x3130 && code <= 0x318F) || // Hangul Compatibility Jamo
-           (code >= 0xAC00 && code <= 0xD7A3) { // Hangul Syllables
-            safe_name.push(c);
-        }
+    let mut safe: String = filename
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+        .collect();
+
+    while safe.contains("..") {
+        safe = safe.replace("..", "");
     }
-    let trimmed = safe_name.trim().to_string();
-    if trimmed.is_empty() {
+
+    let trimmed = safe.trim().trim_end_matches(|c| c == '.' || c == ' ').trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(".txt") {
+        return "lyrics".to_string();
+    }
+
+    let stem = trimmed.split('.').next().unwrap_or("").trim();
+    let upper = stem.to_ascii_uppercase();
+    let is_reserved = matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    );
+    if is_reserved {
+        format!("_{}", trimmed)
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn normalize_lyrics_base(filename: &str) -> String {
+    let clean_name = sanitize_filename(filename);
+    let stripped = if clean_name.to_ascii_lowercase().ends_with(".txt") {
+        clean_name[..clean_name.len() - 4].trim_end_matches(|c| c == '.' || c == ' ')
+    } else {
+        clean_name.as_str()
+    };
+    if stripped.is_empty() {
         "lyrics".to_string()
     } else {
-        trimmed
+        stripped.to_string()
     }
 }
 
@@ -270,24 +322,20 @@ fn save_character(
         serde_json::Map::new()
     };
 
-    // 2. Handle name changes during edit
-    if is_edit && !orig_name.is_empty() && orig_name != name {
-        // If the old name was in the original (pure) database, we must hide it via deleted: true
-        let org_map = load_vanilla_db_map(&category);
-        let in_original = org_map.contains_key(&orig_name);
+    // 2. Load vanilla database once for both rename and custom_type checks
+    let org_map = load_vanilla_db_map(&category);
 
-        if in_original {
+    // 3. Handle name changes during edit
+    if is_edit && !orig_name.is_empty() && orig_name != name {
+        if org_map.contains_key(&orig_name) {
             custom_db.insert(orig_name, json!({ "deleted": true }));
         } else {
             custom_db.remove(&orig_name);
         }
     }
 
-    // 3. Determine if the new character modifies a pure character or adds a new one
-    let org_map = load_vanilla_db_map(&category);
-    let in_original = org_map.contains_key(&name);
-
-    let custom_type = if in_original { "modified" } else { "added" };
+    // 4. Determine if the new character modifies a pure character or adds a new one
+    let custom_type = if org_map.contains_key(&name) { "modified" } else { "added" };
 
     // 4. Build custom entry
     let char_entry = json!({
@@ -344,6 +392,9 @@ fn delete_character(category: String, name: String) -> Result<(), String> {
     }
 
     // 3. Save custom DB back to disk
+    if let Some(parent) = custom_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create directories: {}", e))?;
+    }
     let json_str = serde_json::to_string_pretty(&custom_db)
         .map_err(|e| format!("Failed to serialize custom character database: {}", e))?;
     fs::write(&custom_path, json_str)
@@ -378,23 +429,15 @@ fn load_character_db(category: String) -> Result<serde_json::Value, String> {
 }
 
 
-// 3. Lyrics management
-#[tauri::command]
-fn save_lyrics(filename: String, content: String) -> Result<serde_json::Value, String> {
-    let lyrics_dir = get_data_dir().join("lyrics");
+// 3. Lyrics management (path-injected helpers for unit testing)
+fn save_lyrics_in_dir(data_dir: &std::path::Path, filename: &str, content: &str) -> Result<serde_json::Value, String> {
+    let lyrics_dir = data_dir.join("lyrics");
     fs::create_dir_all(&lyrics_dir)
         .map_err(|e| format!("Failed to create lyrics directory: {}", e))?;
 
-    let clean_name = sanitize_filename(&filename);
-    // Ensure clean_name does not have duplicate .txt if user passed one
-    let base_name = if clean_name.to_lowercase().ends_with(".txt") {
-        clean_name[..clean_name.len() - 4].to_string()
-    } else {
-        clean_name
-    };
-
+    let base_name = normalize_lyrics_base(filename);
     let file_path = lyrics_dir.join(format!("{}.txt", base_name));
-    fs::write(&file_path, &content)
+    fs::write(&file_path, content)
         .map_err(|e| format!("Failed to write lyrics: {}", e))?;
 
     let full_path_str = file_path.to_string_lossy().to_string();
@@ -403,6 +446,62 @@ fn save_lyrics(filename: String, content: String) -> Result<serde_json::Value, S
         "filename": format!("{}.txt", base_name),
         "path": full_path_str
     }))
+}
+
+fn load_lyrics_in_dir(data_dir: &std::path::Path, filename: &str) -> Result<serde_json::Value, String> {
+    let lyrics_dir = data_dir.join("lyrics");
+    let base_name = normalize_lyrics_base(filename);
+    let normalized_name = format!("{}.txt", base_name);
+    let file_path = lyrics_dir.join(&normalized_name);
+
+    let mut status = "error";
+    let mut file_content = String::new();
+
+    if file_path.is_file() {
+        file_content = fs::read_to_string(&file_path)
+            .map_err(|e| format!("Failed to read lyrics file: {}", e))?;
+        status = "success";
+    }
+
+    Ok(json!({
+        "status": status,
+        "content": file_content,
+        "filename": normalized_name
+    }))
+}
+
+fn delete_lyrics_in_dir(data_dir: &std::path::Path, filename: &str) -> Result<(), String> {
+    let lyrics_dir = data_dir.join("lyrics");
+    let base_name = normalize_lyrics_base(filename);
+    let file_path = lyrics_dir.join(format!("{}.txt", base_name));
+
+    if file_path.is_file() {
+        let mut attempts = 0;
+        loop {
+            match fs::remove_file(&file_path) {
+                Ok(_) => break,
+                Err(e) => {
+                    attempts += 1;
+                    if attempts >= 20 {
+                        let err_msg = format!("Failed to delete lyrics file after 20 attempts: {}", e);
+                        let _ = log_error("ERR_DELETE_FAIL".to_string(), "IOError".to_string(), err_msg.clone(), "".to_string());
+                        return Err(err_msg);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        }
+        Ok(())
+    } else {
+        let warn_msg = format!("delete_lyrics file not found: {:?}", file_path);
+        let _ = log_error("WARN_DELETE_NOT_FOUND".to_string(), "Warning".to_string(), warn_msg, "".to_string());
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn save_lyrics(filename: String, content: String) -> Result<serde_json::Value, String> {
+    save_lyrics_in_dir(&get_data_dir(), &filename, &content)
 }
 
 #[tauri::command]
@@ -453,71 +552,15 @@ fn list_lyrics() -> Result<Vec<serde_json::Value>, String> {
 
 #[tauri::command]
 fn load_lyrics(filename: String) -> Result<serde_json::Value, String> {
-    let lyrics_dir = get_data_dir().join("lyrics");
-    
-    // Sanitize filename, preserving path safety
-    let clean_name = sanitize_filename(&filename);
-    let file_path = lyrics_dir.join(&clean_name);
-
-    let mut status = "error";
-    let mut file_content = String::new();
-
-    if file_path.is_file() {
-        file_content = fs::read_to_string(&file_path)
-            .map_err(|e| format!("Failed to read lyrics file: {}", e))?;
-        status = "success";
-    }
-
-    Ok(json!({
-        "status": status,
-        "content": file_content,
-        "filename": clean_name
-    }))
+    load_lyrics_in_dir(&get_data_dir(), &filename)
 }
 
 #[tauri::command]
-fn delete_lyrics(filename: String) -> Result<(), String> {
-    let lyrics_dir = get_data_dir().join("lyrics");
-    let clean_name = sanitize_filename(&filename);
-    
-    // Ensure filename ends with .txt if not present
-    let base_name = if clean_name.to_lowercase().ends_with(".txt") {
-        clean_name[..clean_name.len() - 4].to_string()
-    } else {
-        clean_name
-    };
-    
-    let file_path = lyrics_dir.join(format!("{}.txt", base_name));
-    println!("[DEBUG] delete_lyrics called for: {:?}, target file: {:?}", filename, file_path);
-    
-    if file_path.is_file() {
-        let mut attempts = 0;
-        loop {
-            match fs::remove_file(&file_path) {
-                Ok(_) => {
-                    println!("[DEBUG] delete_lyrics successfully deleted the file!");
-                    break;
-                }
-                Err(e) => {
-                    attempts += 1;
-                    if attempts >= 20 {
-                        let err_msg = format!("Failed to delete lyrics file after 20 attempts: {}", e);
-                        println!("[ERROR] {}", err_msg);
-                        let _ = log_error("ERR_DELETE_FAIL".to_string(), "IOError".to_string(), err_msg.clone(), "".to_string());
-                        return Err(err_msg);
-                    }
-                    println!("[WARN] File delete lock detected. Retrying in 50ms... (Attempt {})", attempts);
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-            }
-        }
-        Ok(())
-    } else {
-        let warn_msg = format!("delete_lyrics file not found: {:?}", file_path);
-        println!("[WARN] {}", warn_msg);
-        let _ = log_error("WARN_DELETE_NOT_FOUND".to_string(), "Warning".to_string(), warn_msg, "".to_string());
-        Ok(())
-    }
+async fn delete_lyrics(filename: String) -> Result<(), String> {
+    let data_dir = get_data_dir();
+    tauri::async_runtime::spawn_blocking(move || delete_lyrics_in_dir(&data_dir, &filename))
+        .await
+        .map_err(|e| format!("Delete task failed: {}", e))?
 }
 
 // 4. Logging
@@ -659,7 +702,9 @@ fn reset_all_data() -> Result<(), String> {
 }
 
 fn main() {
-    let _ = ensure_db_files_exist();
+    if let Err(e) = ensure_db_files_exist() {
+        eprintln!("[WARN] ensure_db_files_exist failed: {}", e);
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
@@ -723,6 +768,42 @@ mod tests {
         assert!(aliases.iter().any(|v| v == "우타네 우타"));
         assert!(aliases.iter().any(|v| v == "우타네우타"));
         assert!(aliases.iter().any(|v| v == "defoko"));
+    }
+
+    #[test]
+    fn sanitize_filename_preserves_unicode_and_blocks_unsafe() {
+        assert_eq!(sanitize_filename("メルト"), "メルト");
+        assert_eq!(sanitize_filename("千本桜.txt"), "千本桜.txt");
+        assert_eq!(sanitize_filename("../../evil:name?.txt"), "evilname.txt");
+        assert_eq!(sanitize_filename("CON"), "_CON");
+        assert_eq!(sanitize_filename("nul.txt"), "_nul.txt");
+        assert_eq!(sanitize_filename("..."), "lyrics");
+        assert_eq!(sanitize_filename(".txt"), "lyrics");
+        assert_eq!(normalize_lyrics_base("メルト.txt"), "メルト");
+        assert_eq!(normalize_lyrics_base("하츠네 미쿠의 소실"), "하츠네 미쿠의 소실");
+    }
+
+    #[test]
+    fn lyrics_roundtrip_with_japanese_filename() {
+        let temp_dir = std::env::temp_dir().join(format!("nvl_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        let saved = save_lyrics_in_dir(&temp_dir, "メルト", "朝目が覚めて").expect("save ok");
+        assert_eq!(saved["filename"], "メルト.txt");
+
+        let loaded = load_lyrics_in_dir(&temp_dir, "メルト").expect("load ok");
+        assert_eq!(loaded["status"], "success");
+        assert_eq!(loaded["content"], "朝目が覚めて");
+
+        let loaded_ext = load_lyrics_in_dir(&temp_dir, "メルト.txt").expect("load ext ok");
+        assert_eq!(loaded_ext["status"], "success");
+        assert_eq!(loaded_ext["content"], "朝目が覚めて");
+
+        delete_lyrics_in_dir(&temp_dir, "メルト.txt").expect("delete ok");
+        let after_del = load_lyrics_in_dir(&temp_dir, "メルト").expect("load after delete");
+        assert_eq!(after_del["status"], "error");
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
 

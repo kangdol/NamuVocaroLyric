@@ -28,9 +28,19 @@ wonderful-pasteur/
 ├── src/                          # FRONTEND APPLICATION CORE
 │   ├── index.html                # App shell, modals (Setup, Patchnotes, Update, Settings)
 │   ├── index.css                 # Theme variables, modal layering, responsive layout
-│   ├── index.js                  # Frontend orchestration, IPC bridges, editor engine
-│   ├── namumark.js               # Custom NamuMark parser & preview compiler
+│   ├── platform.js               # Unified Tauri IPC & Web localStorage fetch adapter
+│   ├── index.js                  # Core editor orchestration, parser bridge & char lookup
+│   ├── modules/                  # Modular frontend units
+│   │   ├── utils.js              # Pure helpers (XSS, colors, versions, media URLs)
+│   │   ├── db_modal.js           # Character DB modal, delete confirmation & siren
+│   │   ├── lyrics_files.js       # Lyrics I/O, toasts, setup/exit modals & update check
+│   │   └── media_player.js       # Original song player (audio-only & draggable PIP)
+│   ├── player_bridge.html        # Loopback HTTP bridge for YouTube/Niconico iframes
+│   ├── namumark.js               # Bundled NamuMark parser & preview compiler
 │   └── colors_data.js            # Character color mappings & metadata bundle
+│
+├── tests/                        # AUTOMATED UNIT TESTS (node --test)
+│   └── utils.test.js             # Pure helper unit tests
 │
 ├── src-tauri/                    # DESKTOP RUNTIME (RUST / TAURI v2)
 │   ├── Cargo.toml                # Rust manifest (Package: namu_vocaro_lyric v1.6.1, plugins: http/opener/dialog/fs)
