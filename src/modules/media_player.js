@@ -38,7 +38,6 @@ function initMediaPlayer() {
     const volumeFill = document.getElementById('volume-slider-fill');
     const volumeThumb = document.getElementById('volume-slider-thumb');
     const volumeLevelText = document.getElementById('volume-level-text');
-    const btnAudioToPip = document.getElementById('btn-audio-to-pip');
     const iconPlay = document.getElementById('icon-audio-play');
     const iconPause = document.getElementById('icon-audio-pause');
 
@@ -46,7 +45,9 @@ function initMediaPlayer() {
     const pipHeader = document.getElementById('pip-drag-header');
     const pipBadge = document.getElementById('pip-provider-badge');
     const pipIframe = document.getElementById('pip-player-iframe');
-    const btnPipClose = document.getElementById('btn-pip-close');
+    const btnPipToggleMode = document.getElementById('btn-pip-toggle-mode');
+    const iconPipExpand = document.getElementById('icon-pip-expand');
+    const iconPipCollapse = document.getElementById('icon-pip-collapse');
 
     if (!btnOpen || !modal || !pipWindow || !pipIframe) return;
 
@@ -91,7 +92,7 @@ function initMediaPlayer() {
     // Initialize volume slider UI from loaded config
     applyVolumeToUIAndPlayer(MEDIA_VOLUME, false);
 
-    function applyStoredPipRect() {
+    function applyStoredPipRect(isCollapsed = false) {
         if (!MEDIA_STATE.pipRect) {
             pipWindow.style.left = '';
             pipWindow.style.top = '';
@@ -102,18 +103,20 @@ function initMediaPlayer() {
             return;
         }
         const r = MEDIA_STATE.pipRect;
-        const maxLeft = Math.max(0, window.innerWidth - 120);
-        const maxTop = Math.max(0, window.innerHeight - 80);
+        const width = Math.min(Math.max(240, r.width || 336), Math.max(240, window.innerWidth - 20));
+        const expandedH = Math.min(Math.max(160, r.height || 222), Math.max(160, window.innerHeight - 20));
+        const maxLeft = Math.max(0, window.innerWidth - width);
+        const maxTop = isCollapsed
+            ? Math.max(0, window.innerHeight - 36)
+            : Math.max(0, window.innerHeight - expandedH - 10);
         const left = Math.min(Math.max(0, r.left), maxLeft);
         const top = Math.min(Math.max(0, r.top), maxTop);
-        const width = Math.min(Math.max(240, r.width), Math.max(240, window.innerWidth - 20));
-        const height = Math.min(Math.max(160, r.height), Math.max(160, window.innerHeight - 20));
         pipWindow.style.right = 'auto';
         pipWindow.style.bottom = 'auto';
         pipWindow.style.left = `${left}px`;
         pipWindow.style.top = `${top}px`;
         pipWindow.style.width = `${width}px`;
-        pipWindow.style.height = `${height}px`;
+        pipWindow.style.height = isCollapsed ? '' : `${expandedH}px`;
     }
 
     function applyMediaMode(mode) {
@@ -121,43 +124,32 @@ function initMediaPlayer() {
         if (!MEDIA_STATE.active) {
             audioControls.classList.add('hidden');
             pipWindow.classList.add('hidden');
-            pipWindow.classList.remove('audio-only-hidden');
+            pipWindow.classList.remove('pip-collapsed');
             btnOpen.classList.remove('has-media');
             btnOpen.textContent = '원곡듣기';
             btnOpen.title = '유튜브 또는 니코동 원곡 링크 불러오기';
-            if (btnAudioToPip) {
-                btnAudioToPip.classList.remove('is-pip-open');
-                btnAudioToPip.title = '동영상으로 보기 (PIP)';
-            }
             return;
         }
 
         btnOpen.classList.add('has-media');
         btnOpen.textContent = '곡 변경';
         btnOpen.title = '원곡 링크 변경 또는 재생 종료';
-        // Keep audio mini controls visible in BOTH Audio-Only and PIP modes
+        // Keep header mini controls AND PIP title bar visible in BOTH Audio-Only and PIP modes
         audioControls.classList.remove('hidden');
         pipWindow.classList.remove('hidden');
 
-        if (mode === 'audio') {
-            pipWindow.classList.add('audio-only-hidden');
-            pipWindow.style.left = '';
-            pipWindow.style.top = '';
-            pipWindow.style.right = '';
-            pipWindow.style.bottom = '';
-            pipWindow.style.width = '';
-            pipWindow.style.height = '';
-            if (btnAudioToPip) {
-                btnAudioToPip.classList.remove('is-pip-open');
-                btnAudioToPip.title = '동영상으로 보기 (PIP)';
-            }
-        } else {
-            pipWindow.classList.remove('audio-only-hidden');
-            applyStoredPipRect();
-            if (btnAudioToPip) {
-                btnAudioToPip.classList.add('is-pip-open');
-                btnAudioToPip.title = 'PIP 창 닫기 (음원 모드)';
-            }
+        const isCollapsed = mode === 'audio';
+        pipWindow.classList.toggle('pip-collapsed', isCollapsed);
+        applyStoredPipRect(isCollapsed);
+
+        if (iconPipExpand && iconPipCollapse) {
+            iconPipExpand.classList.toggle('hidden', !isCollapsed);
+            iconPipCollapse.classList.toggle('hidden', isCollapsed);
+        }
+        if (btnPipToggleMode) {
+            const label = isCollapsed ? '동영상으로 보기 (PIP 확대)' : '음원 모드로 축소 (PIP 접기)';
+            btnPipToggleMode.title = label;
+            btnPipToggleMode.setAttribute('aria-label', label);
         }
     }
 
@@ -381,7 +373,6 @@ function initMediaPlayer() {
     if (btnRewind) btnRewind.addEventListener('click', () => sendMediaCommand('seekBy', { delta: -MEDIA_REWIND_SEC }));
     if (btnToggle) btnToggle.addEventListener('click', () => sendMediaCommand('toggle'));
     if (btnForward) btnForward.addEventListener('click', () => sendMediaCommand('seekBy', { delta: MEDIA_FORWARD_SEC }));
-    if (btnAudioToPip) btnAudioToPip.addEventListener('click', () => applyMediaMode(MEDIA_STATE.mode === 'pip' ? 'audio' : 'pip'));
 
     // Volume button (mute toggle) & vertical slider interactions
     if (btnVolume) {
@@ -430,8 +421,15 @@ function initMediaPlayer() {
         }, { passive: false });
     }
 
-    // PIP close button now switches back to Audio-Only mode (unified X button)
-    if (btnPipClose) btnPipClose.addEventListener('click', () => applyMediaMode('audio'));
+    // PIP expand / collapse toggle (keeps playback alive without reload)
+    const togglePipExpanded = () => applyMediaMode(MEDIA_STATE.mode === 'pip' ? 'audio' : 'pip');
+    if (btnPipToggleMode) btnPipToggleMode.addEventListener('click', togglePipExpanded);
+    if (pipHeader) {
+        pipHeader.addEventListener('dblclick', (e) => {
+            if (e.target.closest('.pip-toggle-btn')) return;
+            togglePipExpanded();
+        });
+    }
 
     // Global F9 / F10 / F11 hotkeys for media control (when media is loaded)
     window.addEventListener('keydown', (e) => {
@@ -470,12 +468,12 @@ function initMediaPlayer() {
         }
     });
 
-    // Free dragging for PIP header
+    // Free dragging for PIP header (works in both collapsed bar and expanded PIP modes)
     if (pipHeader) {
         pipHeader.addEventListener('pointerdown', (e) => {
-            if (e.target.closest('.pip-action-btn, .pip-close-btn')) return;
-            if (pipWindow.classList.contains('audio-only-hidden')) return;
+            if (e.target.closest('.pip-action-btn, .pip-toggle-btn')) return;
             e.preventDefault();
+            const isCollapsed = pipWindow.classList.contains('pip-collapsed');
             const rect = pipWindow.getBoundingClientRect();
             const startX = e.clientX;
             const startY = e.clientY;
@@ -486,7 +484,7 @@ function initMediaPlayer() {
             pipWindow.style.left = `${initLeft}px`;
             pipWindow.style.top = `${initTop}px`;
             pipWindow.style.width = `${rect.width}px`;
-            pipWindow.style.height = `${rect.height}px`;
+            if (!isCollapsed) pipWindow.style.height = `${rect.height}px`;
             pipWindow.classList.add('pip-interacting');
 
             const onMove = (ev) => {
@@ -505,7 +503,9 @@ function initMediaPlayer() {
                     left: Math.round(finalRect.left),
                     top: Math.round(finalRect.top),
                     width: Math.round(finalRect.width),
-                    height: Math.round(finalRect.height)
+                    height: isCollapsed
+                        ? ((MEDIA_STATE.pipRect && MEDIA_STATE.pipRect.height) || 222)
+                        : Math.round(finalRect.height)
                 };
                 window.removeEventListener('pointermove', onMove);
                 window.removeEventListener('pointerup', onUp);
@@ -516,12 +516,12 @@ function initMediaPlayer() {
         });
     }
 
-    // 8-direction resizing for PIP window
+    // 8-direction resizing for PIP window (expanded mode only)
     const MIN_W = 240;
     const MIN_H = 160;
     pipWindow.querySelectorAll('.pip-resize-handle').forEach((handle) => {
         handle.addEventListener('pointerdown', (e) => {
-            if (pipWindow.classList.contains('audio-only-hidden')) return;
+            if (pipWindow.classList.contains('pip-collapsed')) return;
             e.preventDefault();
             e.stopPropagation();
             const dir = handle.getAttribute('data-dir') || 'se';

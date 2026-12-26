@@ -100,12 +100,6 @@
                                         <span id="volume-level-text" class="volume-level-text">100</span>
                                     </div>
                                 </div>
-                                <button type="button" id="btn-audio-to-pip" class="audio-circle-btn audio-to-pip-btn" title="동영상으로 보기 (PIP)" aria-label="동영상으로 보기">
-                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                                        <rect x="2" y="4" width="20" height="16" rx="2.5" ry="2.5"></rect>
-                                        <rect x="11" y="10" width="8" height="6" rx="1"></rect>
-                                    </svg>
-                                </button>
                             </div>
                         </div>
                     </div>
@@ -611,7 +605,20 @@
         <div id="pip-drag-header" class="pip-header">
             <span id="pip-provider-badge" class="pip-provider-badge">원곡 PIP</span>
             <div class="pip-header-actions">
-                <button type="button" id="btn-pip-close" class="pip-close-btn" title="PIP 닫기 (음원 모드로 전환)">&times;</button>
+                <button type="button" id="btn-pip-toggle-mode" class="pip-toggle-btn" title="동영상으로 보기 (PIP 확대)" aria-label="동영상으로 보기">
+                    <svg id="icon-pip-expand" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="15 3 21 3 21 9"></polyline>
+                        <polyline points="9 21 3 21 3 15"></polyline>
+                        <line x1="21" y1="3" x2="14" y2="10"></line>
+                        <line x1="3" y1="21" x2="10" y2="14"></line>
+                    </svg>
+                    <svg id="icon-pip-collapse" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="4 14 10 14 10 20"></polyline>
+                        <polyline points="20 10 14 10 14 4"></polyline>
+                        <line x1="14" y1="10" x2="21" y2="3"></line>
+                        <line x1="3" y1="21" x2="10" y2="14"></line>
+                    </svg>
+                </button>
             </div>
         </div>
         <div class="pip-body">
