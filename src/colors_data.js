@@ -2159,6 +2159,21 @@ const DEFAULT_COLORS_STD = {
                                   "bg":  "#d13632,#93231f",
                                   "txt":  "#ffffff,#ffffff"
                               }
+              },
+    "데포코":  {
+                  "color_1":  {
+                                  "bg":  "#b226ce,#16171a",
+                                  "txt":  "#ffffff,#b226ce"
+                              },
+                  "color_2":  {
+                                  "bg":  "#fbebff,#4f3b57",
+                                  "txt":  "#212529,#ffffff"
+                              },
+                  "aliases":  [
+                                  "우타네 우타",
+                                  "우타네우타",
+                                  "defoko"
+                              ]
               }
 };
 

@@ -158,6 +158,7 @@
                 };
 
                 window.addEventListener('message', function (e) {
+                    if (e.source !== window.parent) return;
                     const msg = e.data;
                     if (!msg || msg.type !== 'nvl-media-cmd') return;
                     if (!isReady || !ytPlayer) {
@@ -303,6 +304,7 @@
                     }
 
                     // Commands from parent editor
+                    if (e.source !== window.parent) return;
                     const msg = e.data;
                     if (!msg || msg.type !== 'nvl-media-cmd') return;
                     if (!isReady) {

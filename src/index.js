@@ -254,51 +254,52 @@ function getTauriInvoke() {
 
 // --- GLOBAL STATE ---
 const APP_DISPLAY_VERSION = "1.7.0";
-// Scheduled character release: 2026-12-22T00:00:00+09:00 (KST) = 2026-12-21T15:00:00Z
-const DEFOKO_EFFECTIVE_MS = 1797865200000;
-const DEFOKO_VANILLA_CHAR = {
-    color_1: { bg: "#b226ce,#16171a", txt: "#ffffff,#b226ce" },
-    color_2: { bg: "#fbebff,#4f3b57", txt: "#212529,#ffffff" },
-    aliases: ["우타네 우타", "우타네우타", "defoko"]
-};
-let _scheduledCharTimerId = null;
 
-function getEffectiveNowMs() {
-    return (typeof window.__NVL_NOW_OVERRIDE_MS === 'number') ? window.__NVL_NOW_OVERRIDE_MS : Date.now();
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
-function applyScheduledStandardChars(targetDb) {
-    if (targetDb && getEffectiveNowMs() >= DEFOKO_EFFECTIVE_MS && !targetDb["데포코"]) {
-        targetDb["데포코"] = JSON.parse(JSON.stringify(DEFOKO_VANILLA_CHAR));
-        return true;
+function sanitizeCssColor(value, fallback = '#898983') {
+    const v = String(value ?? '').trim();
+    if (/^#[0-9a-fA-F]{3,8}$/.test(v) || /^(?:rgb|rgba|hsl|hsla)\([0-9.,%\s]+\)$/.test(v) || /^[a-zA-Z]{3,20}$/.test(v)) {
+        return v;
     }
-    return false;
+    return fallback;
 }
 
-function scheduleUpcomingCharacterTimer() {
-    if (_scheduledCharTimerId !== null) {
-        clearTimeout(_scheduledCharTimerId);
-        _scheduledCharTimerId = null;
-    }
-    const remaining = DEFOKO_EFFECTIVE_MS - getEffectiveNowMs();
-    if (remaining <= 0) {
-        return;
-    }
-    // Clamp to max 32-bit signed int delay (~24.8 days) for safe setTimeout
-    const delay = Math.min(remaining + 250, 2147483647);
-    _scheduledCharTimerId = setTimeout(async () => {
-        _scheduledCharTimerId = null;
-        if (getEffectiveNowMs() >= DEFOKO_EFFECTIVE_MS) {
-            await loadDatabase();
-            if (typeof triggerRender === 'function') triggerRender(true);
-            if (typeof renderActiveCharsBar === 'function') renderActiveCharsBar();
-        } else {
-            scheduleUpcomingCharacterTimer();
+function sanitizeNamumarkContainer(container) {
+    if (!container) return;
+    container.querySelectorAll('script, iframe, object, embed, form').forEach((node) => node.remove());
+    container.querySelectorAll('*').forEach((el) => {
+        for (const attr of Array.from(el.attributes)) {
+            const nameLower = attr.name.toLowerCase();
+            if (nameLower.startsWith('on')) {
+                el.removeAttribute(attr.name);
+                continue;
+            }
+            if (nameLower === 'href' || nameLower === 'src' || nameLower === 'xlink:href') {
+                const normalized = attr.value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+                if (normalized.startsWith('javascript:') || normalized.startsWith('vbscript:') || normalized.startsWith('data:text/html')) {
+                    if (nameLower === 'href') {
+                        el.setAttribute(attr.name, '#');
+                    } else {
+                        el.removeAttribute(attr.name);
+                    }
+                }
+            }
         }
-    }, delay);
+    });
 }
 
 let CHAR_DB = {}; // Mapped as: { "하츠네 미쿠": { color_1: {...}, color_2: {...}, category: "...", aliases: [...] } }
+let CHAR_LOOKUP_MAP = new Map(); // O(1) lowercase name/alias -> CHAR_DB key
+const SPECIAL_LOOKUP_MAP = new Map(); // O(1) lowercase name/alias -> SPECIAL_CHARACTERS key
+let _visualRenderSeq = 0;
 let VERSION_OVERRIDE = null; // 디버그용 버전 강제 오버라이드
 let ACTIVE_CHARACTERS = []; // Array of active character names for the current song
 let DEFAULT_CHARACTER = null; // 사용자가 수동 설정한 표 디폴트 캐릭터
@@ -471,7 +472,6 @@ async function checkAndRestoreAutosave() {
 document.addEventListener('DOMContentLoaded', async () => {
     document.body.classList.add('light-mode');
     await loadDatabase();
-    scheduleUpcomingCharacterTimer();
     await loadConfigFromServer();
     initTheme();
     applyTheme(); // Ensure initial classes are correctly set based on states
@@ -677,7 +677,6 @@ async function loadDatabase() {
         CHAR_DB = {};
         
         // Merge them into our primary runtime DB, storing their respective category
-        applyScheduledStandardChars(resStd);
         Object.keys(resStd).forEach(name => {
             const raw = resStd[name].aliases || [];
             const clean = Array.isArray(raw) ? raw.filter(a => a.toLowerCase() !== name.toLowerCase()) : [];
@@ -704,13 +703,13 @@ async function loadDatabase() {
         addAliases("카사네 테토", ["테토", "teto"]);
         addAliases("즌다몬", ["즌다", "zundamon"]);
         
+        rebuildCharLookupIndex();
         console.log(`Successfully loaded ${Object.keys(CHAR_DB).length} characters into database.`);
     } catch (e) {
         console.error("Failed to load database from server. Running on local colors_data.js fallback.", e);
         CHAR_DB = {};
         
         const stdSource = (typeof DEFAULT_COLORS_STD !== 'undefined') ? { ...DEFAULT_COLORS_STD } : {};
-        applyScheduledStandardChars(stdSource);
         const sekaiSource = (typeof DEFAULT_COLORS_SEKAI !== 'undefined') ? DEFAULT_COLORS_SEKAI : {};
         const unitSource = (typeof DEFAULT_COLORS_UNIT !== 'undefined') ? DEFAULT_COLORS_UNIT : {};
         
@@ -742,7 +741,37 @@ async function loadDatabase() {
         addAliases("카사네 테토", ["테토", "teto"]);
         addAliases("즌다몬", ["즌다", "zundamon"]);
         
+        rebuildCharLookupIndex();
         console.log(`Offline fallback loaded ${Object.keys(CHAR_DB).length} characters into database.`);
+    }
+}
+
+function rebuildCharLookupIndex() {
+    if (SPECIAL_LOOKUP_MAP.size === 0 && typeof SPECIAL_CHARACTERS === 'object' && SPECIAL_CHARACTERS) {
+        for (const key of Object.keys(SPECIAL_CHARACTERS)) {
+            const keyLower = key.toLowerCase();
+            if (!SPECIAL_LOOKUP_MAP.has(keyLower)) SPECIAL_LOOKUP_MAP.set(keyLower, key);
+            const aliases = Array.isArray(SPECIAL_CHARACTERS[key].aliases) ? SPECIAL_CHARACTERS[key].aliases : [];
+            for (const a of aliases) {
+                const aLower = String(a).toLowerCase();
+                if (aLower && !SPECIAL_LOOKUP_MAP.has(aLower)) {
+                    SPECIAL_LOOKUP_MAP.set(aLower, key);
+                }
+            }
+        }
+    }
+
+    CHAR_LOOKUP_MAP = new Map();
+    for (const key of Object.keys(CHAR_DB)) {
+        const keyLower = key.toLowerCase();
+        if (!CHAR_LOOKUP_MAP.has(keyLower)) CHAR_LOOKUP_MAP.set(keyLower, key);
+        const aliases = Array.isArray(CHAR_DB[key].aliases) ? CHAR_DB[key].aliases : [];
+        for (const a of aliases) {
+            const aLower = String(a).toLowerCase();
+            if (aLower && !CHAR_LOOKUP_MAP.has(aLower)) {
+                CHAR_LOOKUP_MAP.set(aLower, key);
+            }
+        }
     }
 }
 
@@ -750,6 +779,7 @@ function addAliases(charName, aliases) {
     if (CHAR_DB[charName]) {
         const cleanNew = aliases.filter(a => a.toLowerCase() !== charName.toLowerCase());
         CHAR_DB[charName].aliases = Array.from(new Set([...CHAR_DB[charName].aliases, ...cleanNew]));
+        rebuildCharLookupIndex();
     }
 }
 
@@ -764,18 +794,20 @@ function resolveCharacter(identifier) {
     
     const cleanId = identifier.toString().trim().toLowerCase();
     
-    // 1. Search special parts (chorus, narrations, etc.)
-    for (const key of Object.keys(SPECIAL_CHARACTERS)) {
-        if (key.toLowerCase() === cleanId || SPECIAL_CHARACTERS[key].aliases.includes(cleanId)) {
-            return { name: key, ...SPECIAL_CHARACTERS[key], isSpecial: true };
-        }
+    if (SPECIAL_LOOKUP_MAP.size === 0 && CHAR_LOOKUP_MAP.size === 0) {
+        rebuildCharLookupIndex();
+    }
+
+    // 1. Search special parts (chorus, narrations, etc.) in O(1)
+    const specialKey = SPECIAL_LOOKUP_MAP.get(cleanId);
+    if (specialKey && SPECIAL_CHARACTERS[specialKey]) {
+        return { name: specialKey, ...SPECIAL_CHARACTERS[specialKey], isSpecial: true };
     }
     
-    // 2. Search main DB characters
-    for (const key of Object.keys(CHAR_DB)) {
-        if (key.toLowerCase() === cleanId || CHAR_DB[key].aliases.includes(cleanId)) {
-            return { name: key, ...CHAR_DB[key], isSpecial: false };
-        }
+    // 2. Search main DB characters in O(1)
+    const matchedKey = CHAR_LOOKUP_MAP.get(cleanId);
+    if (matchedKey && CHAR_DB[matchedKey]) {
+        return { name: matchedKey, ...CHAR_DB[matchedKey], isSpecial: false };
     }
     
     return null;
@@ -849,8 +881,8 @@ function renderActiveCharsBar() {
             
             badge.innerHTML = `
                 ${isDefault ? '<span class="crown-emoji" title="디폴트 가창 캐릭터">👑</span>' : ''}
-                <span class="color-dot" style="background-color: ${colorVal}"></span>
-                <span class="char-name">${name}</span>
+                <span class="color-dot" style="background-color: ${sanitizeCssColor(colorVal)}"></span>
+                <span class="char-name">${escapeHtml(name)}</span>
                 <button class="char-remove" title="목록에서 삭제">&times;</button>
                 
                 <!-- 호버 시 아래에 표시될 대표 지정 미니 레이어 -->
@@ -923,12 +955,12 @@ function renderActiveSearch(query) {
         const item = document.createElement('div');
         item.className = 'search-result-item';
         
-        const bgColors = char.color_1.bg.split(',');
+        const bgColors = (char.color_1 && typeof char.color_1.bg === 'string') ? char.color_1.bg.split(',') : ['#898983'];
         const badgeBg = CURRENT_THEME === 'dark' ? (bgColors[1] || bgColors[0]) : bgColors[0];
         
         item.innerHTML = `
-            <span class="color-dot" style="background-color: ${badgeBg}"></span>
-            <span class="char-name">${name}</span>
+            <span class="color-dot" style="background-color: ${sanitizeCssColor(badgeBg)}"></span>
+            <span class="char-name">${escapeHtml(name)}</span>
             <span class="char-cat">${char.category === 'sekai' ? '프로세카' : char.category === 'unit' ? '유닛' : '보컬'}</span>
         `;
         
@@ -1562,8 +1594,8 @@ function showAutocomplete(query, tagStartIndex, tagPrefix) {
         const colorVal = CURRENT_THEME === 'dark' ? (bgColors[1] || bgColors[0]) : bgColors[0];
         
         item.innerHTML = `
-            <span class="color-dot" style="background-color: ${colorVal}"></span>
-            <span class="char-name">${c.name}</span>
+            <span class="color-dot" style="background-color: ${sanitizeCssColor(colorVal)}"></span>
+            <span class="char-name">${escapeHtml(c.name)}</span>
             <span class="alias-tag">${c.isMeta ? '구분' : c.isActive ? '참여' : c.isSpecial ? '특수' : 'DB'}</span>
         `;
         
@@ -2120,16 +2152,17 @@ function renderNamuMarkToElement(namuText, targetEl) {
         });
         parser.parse((err, result) => {
             if (err) {
-                targetEl.innerHTML = `<span style="color: var(--danger-color); font-size: 0.8rem;">파싱 오류: ${err.message || err}</span>`;
+                targetEl.innerHTML = `<span style="color: var(--danger-color); font-size: 0.8rem;">파싱 오류: ${escapeHtml(err.message || err)}</span>`;
                 return;
             }
             let html = (result && result.html) ? result.html : '';
             // Strip auto-generated #wiki-toc anchor links and numbering from headings
             html = html.replace(/<a\s+href="#wiki-toc"[^>]*>[\s\S]*?<\/a>/gi, '');
             targetEl.innerHTML = html;
+            sanitizeNamumarkContainer(targetEl);
         });
     } catch (e) {
-        targetEl.innerHTML = `<span style="color: var(--danger-color); font-size: 0.8rem;">파서 실행 예외: ${e.message || e}</span>`;
+        targetEl.innerHTML = `<span style="color: var(--danger-color); font-size: 0.8rem;">파서 실행 예외: ${escapeHtml(e.message || e)}</span>`;
     }
 }
 
@@ -2187,10 +2220,10 @@ function initPatchnotes() {
                         card.innerHTML = `
                             <div class="prev-patchnotes-header" data-idx="${idx}">
                                 <div class="prev-patchnotes-header-left">
-                                    <span class="patchnotes-badge-sub">v${item.version}</span>
-                                    <span class="prev-patchnotes-title">${item.title || `v${item.version}`}</span>
+                                    <span class="patchnotes-badge-sub">v${escapeHtml(item.version)}</span>
+                                    <span class="prev-patchnotes-title">${escapeHtml(item.title || `v${item.version}`)}</span>
                                 </div>
-                                <span class="patchnotes-date">${item.date || ''} ▾</span>
+                                <span class="patchnotes-date">${escapeHtml(item.date || '')} ▾</span>
                             </div>
                             <div class="prev-patchnotes-body patchnotes-view hidden" id="prev-patchnote-body-${idx}"></div>
                         `;
@@ -3045,7 +3078,9 @@ function triggerRender(isUserEdit = false) {
 
 // --- RENDER VISUAL TABLE PREVIEW USING DYNAMIC NAMUMARK ENGINE ---
 function renderVisualPreview(md) {
+    const renderSeq = ++_visualRenderSeq;
     const container = document.getElementById('namu-visual-renderer');
+    if (!container) return;
     if (!md || !md.trim()) {
         container.innerHTML = `
             <div class="empty-state">
@@ -3070,7 +3105,7 @@ function renderVisualPreview(md) {
         const stackHtml = stack ? `
             <div class="error-stack-wrapper">
                 <span class="stack-label">🔧 디버그 스택 트레이스:</span>
-                <pre class="error-stack">${stack}</pre>
+                <pre class="error-stack">${escapeHtml(stack)}</pre>
             </div>
         ` : '';
         
@@ -3079,24 +3114,28 @@ function renderVisualPreview(md) {
                 <div class="error-card-header">
                     <span class="error-icon">⚠️</span>
                     <div class="error-title-group">
-                        <span class="error-code">${code}</span>
+                        <span class="error-code">${escapeHtml(code)}</span>
                         <h3>프리뷰 렌더링 로딩 실패</h3>
                     </div>
                 </div>
                 <div class="error-card-body">
-                    <p class="error-message">${message}</p>
+                    <p class="error-message">${escapeHtml(message)}</p>
                     <div class="error-meta">
-                        <span class="meta-item"><strong>예외 유형:</strong> ${type}</span>
+                        <span class="meta-item"><strong>예외 유형:</strong> ${escapeHtml(type)}</span>
                         <span class="meta-item"><strong>발생 범위:</strong> Browser Sandbox</span>
                     </div>
                     ${stackHtml}
                     <div class="error-actions">
-                        <button onclick="location.reload()" class="btn btn-secondary btn-sm">🔄 새로고침</button>
-                        <button onclick="triggerRender()" class="btn btn-primary btn-sm">⚡ 재시도</button>
+                        <button type="button" class="btn btn-secondary btn-sm btn-error-reload">🔄 새로고침</button>
+                        <button type="button" class="btn btn-primary btn-sm btn-error-retry">⚡ 재시도</button>
                     </div>
                 </div>
             </div>
         `;
+        const btnReload = container.querySelector('.btn-error-reload');
+        if (btnReload) btnReload.addEventListener('click', () => location.reload());
+        const btnRetry = container.querySelector('.btn-error-retry');
+        if (btnRetry) btnRetry.addEventListener('click', () => triggerRender());
     }
     
     try {
@@ -3120,8 +3159,9 @@ function renderVisualPreview(md) {
             }
         });
         
-        // 2. Wrap parser.parse callbacks safely and print stack trace on parser crash
+        // 2. Wrap parser.parse callbacks safely and discard stale async renders
         parser.parse((err, result) => {
+            if (renderSeq !== _visualRenderSeq) return;
             if (err) {
                 console.error("Namumark parsing error:", err);
                 renderErrorCard(
@@ -3132,7 +3172,8 @@ function renderVisualPreview(md) {
                 );
                 return;
             }
-            container.innerHTML = result.html;
+            container.innerHTML = (result && result.html) ? result.html : '';
+            sanitizeNamumarkContainer(container);
         });
     } catch (e) {
         console.error("Namumark execution failed:", e);
@@ -3492,18 +3533,23 @@ function renderDBList(query = '') {
         const char = CHAR_DB[name];
         const row = document.createElement('tr');
         
+        const c1BgParts = (char.color_1 && typeof char.color_1.bg === 'string') ? char.color_1.bg.split(',') : ['#898983'];
+        const c1TxtParts = (char.color_1 && typeof char.color_1.txt === 'string') ? char.color_1.txt.split(',') : ['#ffffff'];
+        const c2BgParts = (char.color_2 && typeof char.color_2.bg === 'string') ? char.color_2.bg.split(',') : ['#f5f5f5'];
+        const c2TxtParts = (char.color_2 && typeof char.color_2.txt === 'string') ? char.color_2.txt.split(',') : ['#212529'];
+
         row.innerHTML = `
-            <td style="font-weight: 600;">${name}</td>
+            <td style="font-weight: 600;">${escapeHtml(name)}</td>
             <td>
                 <div class="color-preview-block">
-                    <span class="preview-badge" style="background-color: ${char.color_1.bg.split(',')[0]}; color: ${char.color_1.txt.split(',')[0]}">Light</span>
-                    <span class="preview-badge" style="background-color: ${char.color_1.bg.split(',')[1] || char.color_1.bg.split(',')[0]}; color: ${char.color_1.txt.split(',')[1] || char.color_1.txt.split(',')[0]}">Dark</span>
+                    <span class="preview-badge" style="background-color: ${sanitizeCssColor(c1BgParts[0])}; color: ${sanitizeCssColor(c1TxtParts[0], '#ffffff')}">Light</span>
+                    <span class="preview-badge" style="background-color: ${sanitizeCssColor(c1BgParts[1] || c1BgParts[0])}; color: ${sanitizeCssColor(c1TxtParts[1] || c1TxtParts[0], '#ffffff')}">Dark</span>
                 </div>
             </td>
             <td>
                 <div class="color-preview-block">
-                    <span class="preview-badge" style="background-color: ${char.color_2.bg.split(',')[0]}; color: ${char.color_2.txt.split(',')[0]}">Light</span>
-                    <span class="preview-badge" style="background-color: ${char.color_2.bg.split(',')[1] || char.color_2.bg.split(',')[0]}; color: ${char.color_2.txt.split(',')[1] || char.color_2.txt.split(',')[0]}">Dark</span>
+                    <span class="preview-badge" style="background-color: ${sanitizeCssColor(c2BgParts[0], '#f5f5f5')}; color: ${sanitizeCssColor(c2TxtParts[0], '#212529')}">Light</span>
+                    <span class="preview-badge" style="background-color: ${sanitizeCssColor(c2BgParts[1] || c2BgParts[0], '#f5f5f5')}; color: ${sanitizeCssColor(c2TxtParts[1] || c2TxtParts[0], '#212529')}">Dark</span>
                 </div>
             </td>
             <td>
@@ -3642,6 +3688,7 @@ async function handleSaveCharacter(e) {
                 category: currentCategory,
                 aliases: Array.from(new Set(aliases)) // 본명은 빼고 정갈한 순수 별칭만 보관!
             };
+            rebuildCharLookupIndex();
             
             // If the updated character was in active list, update its display or bar
             if (ACTIVE_CHARACTERS.includes(origName)) {
@@ -3665,6 +3712,7 @@ async function handleSaveCharacter(e) {
         console.error("Save API failed. Local bypass only.", err);
         // Fallback for static browser (only update memory)
         CHAR_DB[name] = { color_1, color_2, category: currentCategory, aliases };
+        rebuildCharLookupIndex();
         document.getElementById('db-char-form').classList.add('hidden');
         renderDBList();
         triggerRender();
@@ -3783,7 +3831,8 @@ function showCustomConfirm(messageHtml) {
 
 // 일반 삭제용 커스텀 경고 팝업 가동기 (사이렌, 반복 연출 차단)
 async function triggerNormalDeleteSequence(name, category) {
-    const confirmed = await showCustomConfirm(`정말 캐릭터 <strong class="confirm-filename" title="${name}">${name}</strong>을(를) 삭제하시겠습니까?<br><span style="color: var(--danger-color); font-weight: 800; font-size: 0.85em;">(복구할 수 없습니다!)</span>`);
+    const safeName = escapeHtml(name);
+    const confirmed = await showCustomConfirm(`정말 캐릭터 <strong class="confirm-filename" title="${safeName}">${safeName}</strong>을(를) 삭제하시겠습니까?<br><span style="color: var(--danger-color); font-weight: 800; font-size: 0.85em;">(복구할 수 없습니다!)</span>`);
     if (confirmed) {
         await executeCharacterDeletion(name, category);
     }
@@ -3858,6 +3907,7 @@ async function executeCharacterDeletion(name, category) {
         if (response.ok) {
             // 로컬 메모리 동기화 격리
             delete CHAR_DB[name];
+            rebuildCharLookupIndex();
             
             // 가사 창 참여 캐릭터 목록에서 제거
             ACTIVE_CHARACTERS = ACTIVE_CHARACTERS.filter(n => n !== name);
@@ -3884,6 +3934,7 @@ async function executeCharacterDeletion(name, category) {
     } catch (e) {
         console.error("Delete API request failed. Fallback to local memory only.", e);
         delete CHAR_DB[name];
+        rebuildCharLookupIndex();
         ACTIVE_CHARACTERS = ACTIVE_CHARACTERS.filter(n => n !== name);
         renderActiveCharsBar();
         document.getElementById('db-char-form').classList.add('hidden');
@@ -4125,9 +4176,9 @@ function renderLyricsFileList(query = '') {
         row.addEventListener('mouseleave', () => { row.style.backgroundColor = 'transparent'; });
         
         row.innerHTML = `
-            <td style="padding: 0.75rem; font-weight: 500; color: var(--text-primary);">📂 ${f.name}</td>
+            <td style="padding: 0.75rem; font-weight: 500; color: var(--text-primary);">📂 ${escapeHtml(f.name)}</td>
             <td class="mtime-td" style="padding: 0.75rem; text-align: right; color: var(--text-secondary); padding-right: 1.25rem;">
-                <span class="mtime-text">${f.mtime}</span>
+                <span class="mtime-text">${escapeHtml(f.mtime)}</span>
                 <button class="delete-file-btn" title="파일 삭제">🗑️</button>
             </td>
         `;
@@ -4154,7 +4205,8 @@ function renderLyricsFileList(query = '') {
                     return;
                 }
                 
-                const confirmed = await showCustomConfirm(`정말 가사 파일 <strong class="confirm-filename" title="${f.name}">${f.name}</strong>을(를) 삭제하시겠습니까?<br><span style="color: var(--danger-color); font-weight: 800; font-size: 0.85em;">(삭제된 파일은 복구할 수 없습니다!)</span>`);
+                const safeFileName = escapeHtml(f.name);
+                const confirmed = await showCustomConfirm(`정말 가사 파일 <strong class="confirm-filename" title="${safeFileName}">${safeFileName}</strong>을(를) 삭제하시겠습니까?<br><span style="color: var(--danger-color); font-weight: 800; font-size: 0.85em;">(삭제된 파일은 복구할 수 없습니다!)</span>`);
                 if (confirmed) {
                     try {
                         const response = await fetch('/api/delete-lyrics', {
@@ -4272,7 +4324,7 @@ function showToast(message, type = 'info', duration = 4000) {
     toast.innerHTML = `
         <div class="toast-content-wrapper">
             ${iconHtml}
-            <div class="toast-message">${message}</div>
+            <div class="toast-message">${escapeHtml(message)}</div>
         </div>
         <button class="toast-close">&times;</button>
     `;
@@ -5203,8 +5255,9 @@ function initMediaPlayer() {
         }
     }, true);
 
-    // Bridge messages
+    // Bridge messages (verify sender frame)
     window.addEventListener('message', (e) => {
+        if (!pipIframe || e.source !== pipIframe.contentWindow) return;
         const msg = e.data;
         if (!msg || msg.type !== 'nvl-media-event') return;
         if (msg.event === 'state') {

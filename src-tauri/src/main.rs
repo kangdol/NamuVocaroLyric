@@ -87,50 +87,18 @@ fn get_media_bridge_url() -> Result<String, String> {
     Ok(format!("http://localhost:{}/player_bridge.html", port))
 }
 
-// Scheduled character release timestamps (UTC epoch seconds)
-// 2026-12-22T00:00:00+09:00 (KST) = 2026-12-21T15:00:00Z
-const DEFOKO_EFFECTIVE_UNIX_SEC: i64 = 1797865200;
-
-fn defoko_vanilla_entry() -> serde_json::Value {
-    json!({
-        "color_1": {
-            "bg": "#b226ce,#16171a",
-            "txt": "#ffffff,#b226ce"
-        },
-        "color_2": {
-            "bg": "#fbebff,#4f3b57",
-            "txt": "#212529,#ffffff"
-        },
-        "aliases": ["우타네 우타", "우타네우타", "defoko"]
-    })
-}
-
-fn apply_scheduled_standard_chars_at(
-    db: &mut serde_json::Map<String, serde_json::Value>,
-    now_unix_sec: i64,
-) {
-    if now_unix_sec >= DEFOKO_EFFECTIVE_UNIX_SEC && !db.contains_key("데포코") {
-        db.insert("데포코".to_string(), defoko_vanilla_entry());
-    }
-}
-
 fn load_vanilla_db_map(category: &str) -> serde_json::Map<String, serde_json::Value> {
     let org_path = get_character_db_path(category);
-    let mut map = serde_json::Map::new();
     if org_path.exists() {
         if let Ok(content) = fs::read_to_string(&org_path) {
             if let Ok(serde_json::Value::Object(org_map)) =
                 serde_json::from_str::<serde_json::Value>(strip_bom(&content))
             {
-                map = org_map;
+                return org_map;
             }
         }
     }
-    if category != "sekai" && category != "unit" {
-        let now_sec = chrono::Utc::now().timestamp();
-        apply_scheduled_standard_chars_at(&mut map, now_sec);
-    }
-    map
+    serde_json::Map::new()
 }
 
 fn sync_vanilla_file(path: &PathBuf, vanilla_raw: &str, label: &str) -> Result<(), String> {
@@ -743,19 +711,17 @@ mod tests {
     }
 
     #[test]
-    fn defoko_activates_at_exact_kst_midnight() {
-        let mut map = serde_json::Map::new();
-        apply_scheduled_standard_chars_at(&mut map, DEFOKO_EFFECTIVE_UNIX_SEC - 1);
-        assert!(!map.contains_key("데포코"));
-
-        apply_scheduled_standard_chars_at(&mut map, DEFOKO_EFFECTIVE_UNIX_SEC);
-        let defoko = map.get("데포코").expect("데포코 active at effective timestamp");
+    fn defoko_exists_in_vanilla_std() {
+        let parsed: serde_json::Value =
+            serde_json::from_str(strip_bom(VANILLA_STD)).expect("valid colors.json");
+        let defoko = parsed.get("데포코").expect("데포코 entry exists");
         assert_eq!(defoko["color_1"]["bg"], "#b226ce,#16171a");
         assert_eq!(defoko["color_1"]["txt"], "#ffffff,#b226ce");
         assert_eq!(defoko["color_2"]["bg"], "#fbebff,#4f3b57");
         assert_eq!(defoko["color_2"]["txt"], "#212529,#ffffff");
         let aliases = defoko["aliases"].as_array().expect("aliases array");
         assert!(aliases.iter().any(|v| v == "우타네 우타"));
+        assert!(aliases.iter().any(|v| v == "우타네우타"));
         assert!(aliases.iter().any(|v| v == "defoko"));
     }
 }

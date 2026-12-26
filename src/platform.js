@@ -7,29 +7,6 @@
 (function() {
     'use strict';
 
-    // Scheduled character releases
-    // 2026-12-22T00:00:00+09:00 (KST) = 2026-12-21T15:00:00Z
-    const DEFOKO_EFFECTIVE_MS = 1797865200000;
-    const DEFOKO_VANILLA_CHAR = {
-        color_1: { bg: "#b226ce,#16171a", txt: "#ffffff,#b226ce" },
-        color_2: { bg: "#fbebff,#4f3b57", txt: "#212529,#ffffff" },
-        aliases: ["우타네 우타", "우타네우타", "defoko"]
-    };
-
-    function getEffectiveNowMs() {
-        if (typeof window !== 'undefined' && typeof window.__NVL_NOW_OVERRIDE_MS === 'number') {
-            return window.__NVL_NOW_OVERRIDE_MS;
-        }
-        return Date.now();
-    }
-
-    function applyScheduledStandardChars(base) {
-        if (base && getEffectiveNowMs() >= DEFOKO_EFFECTIVE_MS && !base["데포코"]) {
-            base["데포코"] = JSON.parse(JSON.stringify(DEFOKO_VANILLA_CHAR));
-        }
-        return base;
-    }
-
     function getTauriInvoke() {
         if (typeof window === 'undefined' || !window.__TAURI__) return null;
         if (window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
@@ -225,7 +202,6 @@
                     base = JSON.parse(JSON.stringify(DEFAULT_COLORS_UNIT));
                 } else if (typeof DEFAULT_COLORS_STD !== 'undefined') {
                     base = JSON.parse(JSON.stringify(DEFAULT_COLORS_STD));
-                    applyScheduledStandardChars(base);
                 }
 
                 const customKey = `nvl_custom_${category}`;
