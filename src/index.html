@@ -100,6 +100,12 @@
                                         <span id="volume-level-text" class="volume-level-text">100</span>
                                     </div>
                                 </div>
+                                <button type="button" id="btn-audio-stop" class="audio-circle-btn audio-stop-btn" title="재생 종료" aria-label="재생 종료">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                                    </svg>
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -591,7 +597,7 @@
                 </div>
             </div>
             <div class="modal-footer media-modal-footer">
-                <button type="button" id="btn-media-stop" class="btn btn-danger btn-sm hidden">⏹️ 재생 종료</button>
+                <button type="button" id="btn-media-stop" class="btn btn-danger btn-sm hidden">✕ 재생 종료</button>
                 <div class="media-modal-footer-right">
                     <button type="button" id="btn-media-cancel" class="btn btn-secondary">취소</button>
                     <button type="button" id="btn-media-apply" class="btn btn-primary">불러오기</button>
@@ -603,6 +609,15 @@
     <!-- FLOATING PIP VIDEO WINDOW (Draggable & 8-way Resizable) -->
     <div id="pip-video-window" class="pip-video-window hidden" role="dialog" aria-label="원곡 동영상 PIP">
         <div id="pip-drag-header" class="pip-header">
+            <button type="button" id="btn-pip-play-toggle" class="pip-play-btn" title="재생 / 일시정지" aria-label="재생 또는 일시정지">
+                <svg id="icon-pip-play" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                    <polygon points="6 4 20 12 6 20 6 4"></polygon>
+                </svg>
+                <svg id="icon-pip-pause" class="hidden" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                    <rect x="5" y="4" width="5" height="16" rx="1"></rect>
+                    <rect x="14" y="4" width="5" height="16" rx="1"></rect>
+                </svg>
+            </button>
             <span id="pip-provider-badge" class="pip-provider-badge">원곡 PIP</span>
             <div class="pip-header-actions">
                 <button type="button" id="btn-pip-toggle-mode" class="pip-toggle-btn" title="동영상으로 보기 (PIP 확대)" aria-label="동영상으로 보기">

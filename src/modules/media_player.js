@@ -38,11 +38,15 @@ function initMediaPlayer() {
     const volumeFill = document.getElementById('volume-slider-fill');
     const volumeThumb = document.getElementById('volume-slider-thumb');
     const volumeLevelText = document.getElementById('volume-level-text');
+    const btnAudioStop = document.getElementById('btn-audio-stop');
     const iconPlay = document.getElementById('icon-audio-play');
     const iconPause = document.getElementById('icon-audio-pause');
 
     const pipWindow = document.getElementById('pip-video-window');
     const pipHeader = document.getElementById('pip-drag-header');
+    const btnPipPlayToggle = document.getElementById('btn-pip-play-toggle');
+    const iconPipPlay = document.getElementById('icon-pip-play');
+    const iconPipPause = document.getElementById('icon-pip-pause');
     const pipBadge = document.getElementById('pip-provider-badge');
     const pipIframe = document.getElementById('pip-player-iframe');
     const btnPipToggleMode = document.getElementById('btn-pip-toggle-mode');
@@ -54,13 +58,19 @@ function initMediaPlayer() {
     MEDIA_STATE.lastUnmutedVolume = MEDIA_VOLUME > 0 ? MEDIA_VOLUME : 100;
 
     function updatePlayPauseIcons() {
-        if (!iconPlay || !iconPause) return;
-        if (MEDIA_STATE.playing) {
-            iconPlay.classList.add('hidden');
-            iconPause.classList.remove('hidden');
-        } else {
-            iconPlay.classList.remove('hidden');
-            iconPause.classList.add('hidden');
+        const isPlaying = Boolean(MEDIA_STATE.playing);
+        if (iconPlay && iconPause) {
+            iconPlay.classList.toggle('hidden', isPlaying);
+            iconPause.classList.toggle('hidden', !isPlaying);
+        }
+        if (iconPipPlay && iconPipPause) {
+            iconPipPlay.classList.toggle('hidden', isPlaying);
+            iconPipPause.classList.toggle('hidden', !isPlaying);
+        }
+        if (btnPipPlayToggle) {
+            const label = isPlaying ? '일시정지' : '재생';
+            btnPipPlayToggle.title = label;
+            btnPipPlayToggle.setAttribute('aria-label', label);
         }
     }
 
@@ -161,17 +171,17 @@ function initMediaPlayer() {
             return;
         }
         if (MEDIA_STATE.videoTitle) {
-            pipBadge.textContent = `▶ ${MEDIA_STATE.videoTitle}`;
+            pipBadge.textContent = MEDIA_STATE.videoTitle;
             pipBadge.title = MEDIA_STATE.videoTitle;
             return;
         }
         if (useFallbackLabel) {
             const fallback = MEDIA_STATE.media.label || (MEDIA_STATE.media.provider === 'youtube' ? 'YouTube' : '니코동');
-            pipBadge.textContent = `▶ ${fallback}`;
+            pipBadge.textContent = fallback;
             pipBadge.title = fallback;
             return;
         }
-        pipBadge.textContent = '▶ 제목 불러오는 중...';
+        pipBadge.textContent = '제목 불러오는 중...';
         pipBadge.title = MEDIA_STATE.media.label || '';
     }
 
@@ -373,6 +383,12 @@ function initMediaPlayer() {
     if (btnRewind) btnRewind.addEventListener('click', () => sendMediaCommand('seekBy', { delta: -MEDIA_REWIND_SEC }));
     if (btnToggle) btnToggle.addEventListener('click', () => sendMediaCommand('toggle'));
     if (btnForward) btnForward.addEventListener('click', () => sendMediaCommand('seekBy', { delta: MEDIA_FORWARD_SEC }));
+    if (btnAudioStop) {
+        btnAudioStop.addEventListener('click', () => {
+            stopMediaPlayback();
+            showToast('원곡 재생을 종료했습니다.', 'info');
+        });
+    }
 
     // Volume button (mute toggle) & vertical slider interactions
     if (btnVolume) {
@@ -421,12 +437,13 @@ function initMediaPlayer() {
         }, { passive: false });
     }
 
-    // PIP expand / collapse toggle (keeps playback alive without reload)
+    // PIP play/pause button & expand/collapse toggle (keeps playback alive without reload)
+    if (btnPipPlayToggle) btnPipPlayToggle.addEventListener('click', () => sendMediaCommand('toggle'));
     const togglePipExpanded = () => applyMediaMode(MEDIA_STATE.mode === 'pip' ? 'audio' : 'pip');
     if (btnPipToggleMode) btnPipToggleMode.addEventListener('click', togglePipExpanded);
     if (pipHeader) {
         pipHeader.addEventListener('dblclick', (e) => {
-            if (e.target.closest('.pip-toggle-btn')) return;
+            if (e.target.closest('.pip-toggle-btn, .pip-play-btn')) return;
             togglePipExpanded();
         });
     }
@@ -471,7 +488,7 @@ function initMediaPlayer() {
     // Free dragging for PIP header (works in both collapsed bar and expanded PIP modes)
     if (pipHeader) {
         pipHeader.addEventListener('pointerdown', (e) => {
-            if (e.target.closest('.pip-action-btn, .pip-toggle-btn')) return;
+            if (e.target.closest('.pip-action-btn, .pip-toggle-btn, .pip-play-btn')) return;
             e.preventDefault();
             const isCollapsed = pipWindow.classList.contains('pip-collapsed');
             const rect = pipWindow.getBoundingClientRect();

@@ -2229,6 +2229,18 @@ body:not(.light-mode).pure-black {
     margin-left: 9px;
 }
 
+.audio-stop-btn {
+    margin-left: 7px;
+}
+
+.light-mode .audio-stop-btn:hover,
+body:not(.light-mode) .audio-stop-btn:hover {
+    background-color: #ea4335;
+    border-color: #ea4335;
+    color: #ffffff;
+    box-shadow: 0 3px 8px rgba(234, 67, 53, 0.35);
+}
+
 /* Smooth slide-down vertical volume popover */
 .audio-volume-popover {
     position: absolute;
@@ -2526,6 +2538,30 @@ body:not(.light-mode) .audio-circle-btn:hover {
     gap: 0.4rem;
     cursor: move;
     flex-shrink: 0;
+}
+
+.pip-play-btn {
+    width: 22px;
+    height: 22px;
+    border: none;
+    background: none;
+    border-radius: 6px;
+    color: var(--accent-color);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    padding: 0;
+    transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.pip-play-btn:hover {
+    background-color: rgba(var(--accent-color-rgb), 0.14);
+}
+
+.pip-play-btn:active {
+    transform: scale(0.92);
 }
 
 .pip-provider-badge {
